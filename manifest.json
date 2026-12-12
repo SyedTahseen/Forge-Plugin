@@ -1,0 +1,21 @@
+{
+  "id": "com.forge.github",
+  "name": "Forge",
+  "mainClass": "com.forge.github.GithubExtension",
+  "version": "1.9.2",
+  "description": "Sign in to GitHub, browse and search repositories, read releases and workflow runs, download files, clone, pull and push — all via JGit, no dependency on Xed's built-in Git panel.",
+  "author": {
+    "displayName": "SyedTahseen",
+    "github": "SyedTahseen"
+  },
+  "repository": "https://github.com/SyedTahseen/forge",
+  "license": "GPL-3.0",
+  "tags": [
+    "actions",
+    "git",
+    "github",
+    "releases"
+  ],
+  "hasSettings": false,
+  "type": "extension"
+}

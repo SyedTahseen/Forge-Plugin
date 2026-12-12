@@ -1,0 +1,499 @@
+package com.forge.github
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class GhUser(val login: String, val id: Long, val name: String?, val avatarUrl: String = "")
+
+data class GhRepo(
+    val name: String,
+    val fullName: String,
+    val owner: String,
+    val description: String?,
+    val isPrivate: Boolean,
+    val defaultBranch: String,
+    val cloneUrl: String,
+    val updatedAt: String,
+    val language: String?,
+    val htmlUrl: String = "",
+    val archived: Boolean = false,
+    val canAdmin: Boolean = true,
+    val stars: Int = 0,
+    val pushedAt: String = "",
+)
+
+data class GhEntry(val name: String, val path: String, val isDir: Boolean)
+
+data class GhAsset(val id: Long, val name: String, val size: Long, val downloadCount: Int, val apiUrl: String)
+
+data class GhRelease(
+    val id: Long,
+    val tag: String,
+    val name: String,
+    val body: String,
+    val prerelease: Boolean,
+    val draft: Boolean,
+    val publishedAt: String,
+    val author: String,
+    val htmlUrl: String,
+    val zipballUrl: String,
+    val tarballUrl: String,
+    val assets: List<GhAsset>,
+)
+
+data class GhWorkflow(val id: Long, val name: String, val path: String, val state: String)
+
+data class GhRun(
+    val id: Long,
+    val workflowName: String,
+    val title: String,
+    val number: Int,
+    val status: String,
+    val conclusion: String?,
+    val branch: String,
+    val event: String,
+    val actor: String,
+    val createdAt: String,
+    val htmlUrl: String,
+    val attempt: Int,
+)
+
+data class GhStep(val name: String, val status: String, val conclusion: String?)
+
+data class GhJob(val id: Long, val name: String, val status: String, val conclusion: String?, val steps: List<GhStep>, val htmlUrl: String = "")
+
+data class GhArtifact(val id: Long, val name: String, val size: Long, val expired: Boolean, val downloadUrl: String)
+
+data class SearchPage(val repos: List<GhRepo>, val total: Int)
+
+data class DeviceCode(val deviceCode: String, val userCode: String, val verificationUri: String, val interval: Int)
+
+class GithubApiException(val code: Int, message: String) : Exception(message)
+
+object GithubApi {
+    private val http = OkHttpClient()
+    private const val API = "https://api.github.com"
+
+    private fun JSONObject.str(key: String): String? = if (isNull(key)) null else optString(key)
+
+    private fun execute(request: Request): String =
+        http.newCall(request).execute().use { resp ->
+            val body = resp.body.string()
+            if (!resp.isSuccessful) {
+                val msg = runCatching { parseError(body) }.getOrNull().orEmpty()
+                throw GithubApiException(resp.code, msg.ifBlank { "GitHub error ${resp.code}" })
+            }
+            body
+        }
+
+    private fun get(token: String, url: String): String =
+        execute(
+            Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .build()
+        )
+
+    private fun parseError(body: String): String {
+        val j = JSONObject(body)
+        val base = j.optString("message")
+        val arr = j.optJSONArray("errors") ?: return base
+        val detail =
+            (0 until arr.length())
+                .mapNotNull { i ->
+                    arr.optJSONObject(i)?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: arr.optString(i).takeIf { it.isNotBlank() && !it.startsWith("{") }
+                }
+                .joinToString("; ")
+        return if (detail.isBlank()) base else "$base: $detail"
+    }
+
+    private fun send(token: String, method: String, url: String, json: JSONObject? = null): String {
+        val builder =
+            Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+        val body = (json?.toString() ?: "{}").toRequestBody("application/json".toMediaType())
+        when (method) {
+            "POST" -> builder.post(body)
+            "PATCH" -> builder.patch(body)
+            "DELETE" -> builder.delete()
+            else -> error("Unsupported method $method")
+        }
+        return execute(builder.build())
+    }
+
+    private fun parseRepo(r: JSONObject) =
+        GhRepo(
+            name = r.getString("name"),
+            fullName = r.getString("full_name"),
+            owner = r.getJSONObject("owner").getString("login"),
+            description = r.str("description"),
+            isPrivate = r.optBoolean("private"),
+            defaultBranch = r.optString("default_branch", "main"),
+            cloneUrl = r.getString("clone_url"),
+            updatedAt = r.optString("updated_at"),
+            pushedAt = if (r.isNull("pushed_at")) "" else r.optString("pushed_at"),
+            language = r.str("language"),
+            htmlUrl = r.optString("html_url"),
+            archived = r.optBoolean("archived"),
+            canAdmin = r.optJSONObject("permissions")?.optBoolean("admin", true) ?: true,
+            stars = r.optInt("stargazers_count"),
+        )
+
+    suspend fun requestDeviceCode(clientId: String): DeviceCode =
+        withContext(Dispatchers.IO) {
+            val form = FormBody.Builder().add("client_id", clientId).add("scope", GithubConfig.SCOPES).build()
+            val json =
+                JSONObject(
+                    execute(
+                        Request.Builder()
+                            .url("https://github.com/login/device/code")
+                            .header("Accept", "application/json")
+                            .post(form)
+                            .build()
+                    )
+                )
+            DeviceCode(
+                deviceCode = json.getString("device_code"),
+                userCode = json.getString("user_code"),
+                verificationUri = json.getString("verification_uri"),
+                interval = json.optInt("interval", 5),
+            )
+        }
+
+    suspend fun pollForToken(clientId: String, code: DeviceCode): String {
+        var interval = code.interval.coerceAtLeast(5)
+        while (true) {
+            delay(interval * 1000L)
+            val json =
+                withContext(Dispatchers.IO) {
+                    val form =
+                        FormBody.Builder()
+                            .add("client_id", clientId)
+                            .add("device_code", code.deviceCode)
+                            .add("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+                            .build()
+                    JSONObject(
+                        execute(
+                            Request.Builder()
+                                .url("https://github.com/login/oauth/access_token")
+                                .header("Accept", "application/json")
+                                .post(form)
+                                .build()
+                        )
+                    )
+                }
+            json.str("access_token")?.takeIf { it.isNotBlank() }?.let { return it }
+            when (json.optString("error")) {
+                "authorization_pending" -> Unit
+                "slow_down" -> interval += 5
+                "expired_token" -> throw GithubApiException(400, "The code expired. Start sign-in again.")
+                "access_denied" -> throw GithubApiException(403, "Authorization was denied.")
+                else -> throw GithubApiException(400, json.optString("error_description", "Sign-in failed."))
+            }
+        }
+    }
+
+    suspend fun getUser(token: String): GhUser =
+        withContext(Dispatchers.IO) {
+            val j = JSONObject(get(token, "$API/user"))
+            GhUser(j.getString("login"), j.getLong("id"), j.str("name"), j.optString("avatar_url"))
+        }
+
+    suspend fun listRepos(token: String): List<GhRepo> =
+        withContext(Dispatchers.IO) {
+            val result = mutableListOf<GhRepo>()
+            for (page in 1..5) {
+                val arr = JSONArray(get(token, "$API/user/repos?per_page=100&sort=pushed&page=$page"))
+                for (i in 0 until arr.length()) result += parseRepo(arr.getJSONObject(i))
+                if (arr.length() < 100) break
+            }
+            result
+        }
+
+    suspend fun listBranches(token: String, fullName: String): List<String> =
+        withContext(Dispatchers.IO) {
+            val names = mutableListOf<String>()
+            for (page in 1..5) {
+                val arr = JSONArray(get(token, "$API/repos/$fullName/branches?per_page=100&page=$page"))
+                for (i in 0 until arr.length()) names += arr.getJSONObject(i).getString("name")
+                if (arr.length() < 100) break
+            }
+            names
+        }
+
+    suspend fun listContents(token: String, fullName: String, path: String, ref: String): List<GhEntry> =
+        withContext(Dispatchers.IO) {
+            val encodedPath = Uri.encode(path, "/")
+            val url = "$API/repos/$fullName/contents/$encodedPath?ref=${Uri.encode(ref)}"
+            val arr = JSONArray(get(token, url))
+            List(arr.length()) {
+                    val e = arr.getJSONObject(it)
+                    GhEntry(e.getString("name"), e.getString("path"), e.getString("type") == "dir")
+                }
+                .sortedWith(compareByDescending<GhEntry> { it.isDir }.thenBy { it.name.lowercase() })
+        }
+
+    suspend fun readFile(token: String, fullName: String, path: String, ref: String): String =
+        withContext(Dispatchers.IO) {
+            val url = "$API/repos/$fullName/contents/${Uri.encode(path, "/")}?ref=${Uri.encode(ref)}"
+            execute(
+                Request.Builder()
+                    .url(url)
+                    .header("Authorization", "Bearer $token")
+                    .header("Accept", "application/vnd.github.raw+json")
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .build()
+            )
+        }
+
+    suspend fun createRepo(
+        token: String,
+        name: String,
+        description: String?,
+        isPrivate: Boolean,
+        autoInit: Boolean,
+    ): GhRepo =
+        withContext(Dispatchers.IO) {
+            val json = JSONObject().put("name", name).put("private", isPrivate).put("auto_init", autoInit)
+            if (!description.isNullOrBlank()) json.put("description", description)
+            parseRepo(JSONObject(send(token, "POST", "$API/user/repos", json)))
+        }
+
+    suspend fun updateRepo(
+        token: String,
+        fullName: String,
+        name: String? = null,
+        description: String? = null,
+        isPrivate: Boolean? = null,
+        archived: Boolean? = null,
+    ): GhRepo =
+        withContext(Dispatchers.IO) {
+            val json = JSONObject()
+            name?.let { json.put("name", it) }
+            description?.let { json.put("description", it) }
+            isPrivate?.let { json.put("private", it) }
+            archived?.let { json.put("archived", it) }
+            parseRepo(JSONObject(send(token, "PATCH", "$API/repos/$fullName", json)))
+        }
+
+    suspend fun deleteRepo(token: String, fullName: String) {
+        withContext(Dispatchers.IO) { send(token, "DELETE", "$API/repos/$fullName") }
+    }
+
+    private fun JSONObject.strOrEmpty(key: String): String = if (isNull(key)) "" else optString(key)
+
+    suspend fun searchRepos(token: String, query: String, sort: String?, page: Int): SearchPage =
+        withContext(Dispatchers.IO) {
+            val order = if (sort != null) "&sort=$sort&order=desc" else ""
+            val j = JSONObject(get(token, "$API/search/repositories?q=${Uri.encode(query)}&per_page=30&page=$page$order"))
+            val items = j.optJSONArray("items") ?: JSONArray()
+            SearchPage(
+                repos = List(items.length()) { parseRepo(items.getJSONObject(it)).copy(canAdmin = false) },
+                total = j.optInt("total_count"),
+            )
+        }
+
+    suspend fun getRepo(token: String, fullName: String): GhRepo =
+        withContext(Dispatchers.IO) { parseRepo(JSONObject(get(token, "$API/repos/$fullName"))) }
+
+    suspend fun listReleases(token: String, fullName: String, page: Int, perPage: Int): List<GhRelease> =
+        withContext(Dispatchers.IO) {
+            val arr = JSONArray(get(token, "$API/repos/$fullName/releases?per_page=$perPage&page=$page"))
+            List(arr.length()) {
+                val r = arr.getJSONObject(it)
+                val assets = r.optJSONArray("assets") ?: JSONArray()
+                GhRelease(
+                    id = r.getLong("id"),
+                    tag = r.optString("tag_name"),
+                    name = r.strOrEmpty("name"),
+                    body = r.strOrEmpty("body"),
+                    prerelease = r.optBoolean("prerelease"),
+                    draft = r.optBoolean("draft"),
+                    publishedAt = r.strOrEmpty("published_at").ifBlank { r.strOrEmpty("created_at") },
+                    author = r.optJSONObject("author")?.optString("login").orEmpty(),
+                    htmlUrl = r.optString("html_url"),
+                    zipballUrl = r.strOrEmpty("zipball_url"),
+                    tarballUrl = r.strOrEmpty("tarball_url"),
+                    assets =
+                        List(assets.length()) { i ->
+                            val a = assets.getJSONObject(i)
+                            GhAsset(
+                                id = a.getLong("id"),
+                                name = a.optString("name"),
+                                size = a.optLong("size"),
+                                downloadCount = a.optInt("download_count"),
+                                apiUrl = a.optString("url"),
+                            )
+                        },
+                )
+            }
+        }
+
+    suspend fun listWorkflows(token: String, fullName: String): List<GhWorkflow> =
+        withContext(Dispatchers.IO) {
+            val arr = JSONObject(get(token, "$API/repos/$fullName/actions/workflows?per_page=100")).optJSONArray("workflows") ?: JSONArray()
+            List(arr.length()) {
+                val w = arr.getJSONObject(it)
+                GhWorkflow(w.getLong("id"), w.optString("name"), w.optString("path"), w.optString("state"))
+            }
+        }
+
+    private fun parseRun(r: JSONObject) =
+        GhRun(
+            id = r.getLong("id"),
+            workflowName = r.strOrEmpty("name"),
+            title = r.strOrEmpty("display_title").ifBlank { r.strOrEmpty("name") },
+            number = r.optInt("run_number"),
+            status = r.optString("status"),
+            conclusion = r.str("conclusion"),
+            branch = r.strOrEmpty("head_branch"),
+            event = r.optString("event"),
+            actor = r.optJSONObject("actor")?.optString("login").orEmpty(),
+            createdAt = r.optString("created_at"),
+            htmlUrl = r.optString("html_url"),
+            attempt = r.optInt("run_attempt", 1),
+        )
+
+    suspend fun listRuns(token: String, fullName: String, workflowId: Long?, page: Int, perPage: Int): List<GhRun> =
+        withContext(Dispatchers.IO) {
+            val base =
+                if (workflowId != null) "$API/repos/$fullName/actions/workflows/$workflowId/runs"
+                else "$API/repos/$fullName/actions/runs"
+            val arr = JSONObject(get(token, "$base?per_page=$perPage&page=$page")).optJSONArray("workflow_runs") ?: JSONArray()
+            List(arr.length()) { parseRun(arr.getJSONObject(it)) }
+        }
+
+    suspend fun getRun(token: String, fullName: String, runId: Long): GhRun =
+        withContext(Dispatchers.IO) { parseRun(JSONObject(get(token, "$API/repos/$fullName/actions/runs/$runId"))) }
+
+    suspend fun listJobs(token: String, fullName: String, runId: Long): List<GhJob> =
+        withContext(Dispatchers.IO) {
+            val arr = JSONObject(get(token, "$API/repos/$fullName/actions/runs/$runId/jobs?per_page=100")).optJSONArray("jobs") ?: JSONArray()
+            List(arr.length()) {
+                val j = arr.getJSONObject(it)
+                val steps = j.optJSONArray("steps") ?: JSONArray()
+                GhJob(
+                    id = j.getLong("id"),
+                    name = j.optString("name"),
+                    status = j.optString("status"),
+                    conclusion = j.str("conclusion"),
+                    htmlUrl = j.optString("html_url"),
+                    steps =
+                        List(steps.length()) { i ->
+                            val s = steps.getJSONObject(i)
+                            GhStep(s.optString("name"), s.optString("status"), s.str("conclusion"))
+                        },
+                )
+            }
+        }
+
+    suspend fun listArtifacts(token: String, fullName: String, runId: Long): List<GhArtifact> =
+        withContext(Dispatchers.IO) {
+            val arr = JSONObject(get(token, "$API/repos/$fullName/actions/runs/$runId/artifacts?per_page=100")).optJSONArray("artifacts") ?: JSONArray()
+            List(arr.length()) {
+                val a = arr.getJSONObject(it)
+                GhArtifact(
+                    id = a.getLong("id"),
+                    name = a.optString("name"),
+                    size = a.optLong("size_in_bytes"),
+                    expired = a.optBoolean("expired"),
+                    downloadUrl = a.optString("archive_download_url"),
+                )
+            }
+        }
+
+    suspend fun jobLog(token: String, fullName: String, jobId: Long): String =
+        withContext(Dispatchers.IO) { get(token, "$API/repos/$fullName/actions/jobs/$jobId/logs") }
+
+    suspend fun rerun(token: String, fullName: String, runId: Long, failedOnly: Boolean) {
+        withContext(Dispatchers.IO) {
+            send(token, "POST", "$API/repos/$fullName/actions/runs/$runId/" + if (failedOnly) "rerun-failed-jobs" else "rerun")
+        }
+    }
+
+    suspend fun cancelRun(token: String, fullName: String, runId: Long) {
+        withContext(Dispatchers.IO) { send(token, "POST", "$API/repos/$fullName/actions/runs/$runId/cancel") }
+    }
+
+    suspend fun dispatchWorkflow(token: String, fullName: String, workflowId: Long, ref: String) {
+        withContext(Dispatchers.IO) {
+            send(token, "POST", "$API/repos/$fullName/actions/workflows/$workflowId/dispatches", JSONObject().put("ref", ref))
+        }
+    }
+
+    suspend fun download(token: String?, url: String, dest: File, onProgress: (done: Long, total: Long) -> Unit) {
+        withContext(Dispatchers.IO) {
+            val accept = if (url.contains("/releases/assets/")) "application/octet-stream" else "application/vnd.github+json"
+            val builder = Request.Builder().url(url).header("Accept", accept)
+            if (token != null && url.startsWith(API)) {
+                builder.header("Authorization", "Bearer $token").header("X-GitHub-Api-Version", "2022-11-28")
+            }
+            val client = http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+            client.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { parseError(resp.body.string()) }.getOrNull().orEmpty()
+                    throw GithubApiException(resp.code, msg.ifBlank { "Download failed (HTTP ${resp.code})" })
+                }
+                val body = resp.body
+                val total = body.contentLength()
+                dest.parentFile?.mkdirs()
+                val part = File(dest.parentFile, dest.name + ".part")
+                try {
+                    body.byteStream().use { input ->
+                        part.outputStream().use { out ->
+                            val buffer = ByteArray(64 * 1024)
+                            var done = 0L
+                            var reported = 0L
+                            while (true) {
+                                ensureActive()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                out.write(buffer, 0, n)
+                                done += n
+                                if (done - reported >= 256 * 1024) {
+                                    onProgress(done, total)
+                                    reported = done
+                                }
+                            }
+                            onProgress(done, total)
+                        }
+                    }
+                    if (!part.renameTo(dest)) throw GithubApiException(0, "Could not save ${dest.name}")
+                } catch (e: Throwable) {
+                    part.delete()
+                    throw e
+                }
+            }
+        }
+    }
+
+    suspend fun downloadAvatar(avatarUrl: String): Bitmap =
+        withContext(Dispatchers.IO) {
+            val url = avatarUrl + (if ('?' in avatarUrl) "&" else "?") + "s=160"
+            http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) throw GithubApiException(resp.code, "Could not load avatar")
+                val bytes = resp.body.bytes()
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: throw GithubApiException(0, "Bad avatar image")
+            }
+        }
+}
