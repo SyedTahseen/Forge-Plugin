@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Refresh
@@ -46,6 +47,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rk.activities.main.ui.drawerStateRef
 import com.rk.components.InfoBlock
+import com.rk.components.SingleInputDialog
 import com.rk.components.XedCard
 import com.rk.components.XedDropdownMenuItem
 import com.rk.components.getDrawerWidth
@@ -139,7 +143,7 @@ internal fun ErrorBanner() {
                 Text(message, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
             }
             IconButton(onClick = { GithubManager.clearError() }) {
-                Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onErrorContainer)
+                Icon(Vectors.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onErrorContainer)
             }
         }
     }
@@ -205,7 +209,7 @@ private fun SignInScreen(adding: Boolean) {
                 Spacer(Modifier.width(8.dp))
                 Text("Waiting for authorization…", style = MaterialTheme.typography.bodyMedium)
             }
-            TextButton(onClick = { GithubManager.cancelDeviceFlow() }) { Text("Cancel") }
+            TextButton(onClick = { GithubManager.cancelDeviceFlow() }) { Text(xs("cancel", "Cancel")) }
         } else {
             if (GithubConfig.CLIENT_ID.isNotBlank()) {
                 Button(onClick = { GithubManager.startDeviceFlow() }, modifier = Modifier.fillMaxWidth()) {
@@ -235,7 +239,7 @@ private fun SignInScreen(adding: Boolean) {
                 Text(if (loading) "Checking…" else "Sign in")
             }
             if (adding) {
-                OutlinedButton(onClick = { GithubManager.cancelAddAccount() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                OutlinedButton(onClick = { GithubManager.cancelAddAccount() }, modifier = Modifier.fillMaxWidth()) { Text(xs("cancel", "Cancel")) }
             }
             TextButton(
                 onClick = {
@@ -379,15 +383,15 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
                     DropdownMenu(expanded = optionsMenu, onDismissRequest = { optionsMenu = false }) {
                         XedDropdownMenuItem(
                             text = { Text("Search GitHub") },
-                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                            leadingIcon = { Icon(Vectors.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
                             onClick = {
                                 optionsMenu = false
                                 onExplore()
                             },
                         )
                         XedDropdownMenuItem(
-                            text = { Text("Refresh") },
-                            leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                            text = { Text(xs("refresh", "Refresh")) },
+                            leadingIcon = { Icon(Vectors.Refresh, contentDescription = null, modifier = Modifier.size(20.dp)) },
                             onClick = {
                                 optionsMenu = false
                                 GithubManager.refreshRepos()
@@ -408,13 +412,14 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
         )
 
         ErrorBanner()
+        TokenWarningBanner()
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search") },
+            placeholder = { Text(xs("search", "Search")) },
             trailingIcon =
                 if (query.isNotEmpty()) {
-                    { IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, contentDescription = "Clear") } }
+                    { IconButton(onClick = { query = "" }) { Icon(Vectors.Close, contentDescription = "Clear") } }
                 } else null,
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
@@ -496,7 +501,11 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
                 title = "Remove local copy?",
                 message =
                     "Deletes ${d.repo.fullName} from this device. Uncommitted changes and unpushed commits are lost. " +
-                        "The repository on GitHub is not affected.",
+                        "The repository on GitHub is not affected." +
+                        GitStatus.repos.value[GithubManager.localDir(d.repo).absolutePath]
+                            ?.takeIf { it.changes.isNotEmpty() || it.ahead > 0 || it.unpublished }
+                            ?.let { "\n\nThis copy has ${it.changes.size} uncommitted change(s) and ${it.ahead} unpushed commit(s)." }
+                            .orEmpty(),
                 confirmLabel = "Remove",
                 destructive = true,
                 onDismiss = { dialog = null },
@@ -628,10 +637,10 @@ private fun CreateRepoDialog(onDismiss: () -> Unit, onCreate: (String, String, B
         },
         confirmButton = {
             TextButton(enabled = valid, onClick = { onCreate(trimmed, description.trim(), isPrivate, readme) }) {
-                Text("Create")
+                Text(xs("create", "Create"))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(xs("cancel", "Cancel")) } },
     )
 }
 
@@ -681,45 +690,33 @@ private fun EditRepoDialog(repo: GhRepo, onDismiss: () -> Unit, onSave: (String,
         },
         confirmButton = {
             TextButton(enabled = valid && changed, onClick = { onSave(trimmed, description.trim(), isPrivate) }) {
-                Text("Save")
+                Text(xs("save", "Save"))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(xs("cancel", "Cancel")) } },
     )
 }
 
 @Composable
 private fun DeleteRepoDialog(repo: GhRepo, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     var typed by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Delete repository?") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "This permanently deletes ${repo.fullName} on GitHub, with all its code, issues and history. " +
-                        "It can't be undone. Any local clone on this device is deleted too.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                OutlinedTextField(
-                    value = typed,
-                    onValueChange = { typed = it },
-                    label = { Text("Type ${repo.name} to confirm") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+    SingleInputDialog(
+        title = "Delete repository?",
+        inputLabel = "Type ${repo.name} to confirm",
+        inputValue = typed,
+        onInputValueChange = { typed = it },
+
+        onConfirm = { if (typed == repo.name) onConfirm() },
+        onDismiss = onDismiss,
+        confirmText = xs("delete", "Delete"),
+        confirmEnabled = typed == repo.name,
+        message = {
+            Text(
+                "This permanently deletes ${repo.fullName} on GitHub, with all its code, issues and history. " +
+                    "It can't be undone. Any local clone on this device is deleted too.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         },
-        confirmButton = {
-            TextButton(
-                enabled = typed == repo.name,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                onClick = onConfirm,
-            ) {
-                Text("Delete")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
@@ -746,8 +743,28 @@ internal fun ConfirmDialog(
                 Text(confirmLabel)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(xs("cancel", "Cancel")) } },
     )
+}
+
+@Composable
+internal fun TokenWarningBanner() {
+    val warning by GithubManager.tokenWarning.collectAsStateWithLifecycle()
+    warning?.let { message ->
+        Row(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.tertiaryContainer)
+                .padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(message, color = MaterialTheme.colorScheme.onTertiaryContainer, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            IconButton(onClick = { GithubManager.clearTokenWarning() }) {
+                Icon(Vectors.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onTertiaryContainer)
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -766,8 +783,12 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
     var branchMenu by remember { mutableStateOf(false) }
     var pendingFile by remember { mutableStateOf<GhEntry?>(null) }
     var showPush by remember { mutableStateOf(false) }
-    var section by remember(repo) { mutableStateOf<Int?>(0) }
+    var section by remember(repo) { mutableIntStateOf(0) }
     var sectionLoading by remember(repo) { mutableStateOf(false) }
+    val me by GithubManager.user.collectAsStateWithLifecycle()
+    var repoMenu by remember { mutableStateOf(false) }
+    var confirmFork by remember { mutableStateOf(false) }
+    val repoUri = LocalUriHandler.current
 
     LaunchedEffect(repo) {
         try {
@@ -829,10 +850,72 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                     )
                 }
             },
+            right = {
+                Box {
+                    IconButton(onClick = { repoMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Repository actions") }
+                    DropdownMenu(expanded = repoMenu, onDismissRequest = { repoMenu = false }) {
+                        if (me?.login?.equals(repo.owner, ignoreCase = true) != true) {
+                            XedDropdownMenuItem(
+                                text = { Text("Fork and clone") },
+                                onClick = {
+                                    repoMenu = false
+                                    confirmFork = true
+                                },
+                            )
+                        }
+                        if (repo.fork && repo.canAdmin) {
+                            XedDropdownMenuItem(
+                                text = { Text("Sync fork with original") },
+                                onClick = {
+                                    repoMenu = false
+                                    GithubManager.syncFork(repo, branch)
+                                },
+                            )
+                        }
+                        XedDropdownMenuItem(
+                            text = { Text("Branch: $branch", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(Vectors.Branch, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                repoMenu = false
+                                branchMenu = true
+                            },
+                        )
+                        XedDropdownMenuItem(
+                            text = { Text("GitHub") },
+                            leadingIcon = { Icon(Vectors.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                repoMenu = false
+                                repoUri.openUri(repo.htmlUrl.ifBlank { "https://github.com/${repo.fullName}" })
+                            },
+                        )
+                    }
+                    DropdownMenu(expanded = branchMenu, onDismissRequest = { branchMenu = false }) {
+                        branches.forEach { b ->
+                            XedDropdownMenuItem(
+                                text = { Text(b, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon =
+                                    if (b == branch) {
+                                        { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                    } else null,
+                                onClick = {
+                                    branch = b
+                                    path = ""
+                                    branchMenu = false
+                                },
+                            )
+                        }
+                    }
+                }
+            },
         )
         ErrorBanner()
 
-        AccordionHeader("Files", Vectors.Folder, section == 0, showDivider = false) { section = if (section == 0) null else 0 }
+        GitTabBar(
+            labels = listOf("Files", "Releases", "Actions", "Pull requests", "Issues"),
+            selected = section,
+            onSelect = { section = it },
+        )
+        HorizontalDivider()
         if (section == 0) {
             listError?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
 
@@ -903,42 +986,16 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                 }
             }
         }
-        AccordionHeader("Releases", Vectors.Tag, section == 1) { section = if (section == 1) null else 1 }
         if (section == 1) Box(Modifier.weight(1f).fillMaxWidth()) { ReleasesTab(repo, branch) { sectionLoading = it } }
-        AccordionHeader("Actions", Vectors.Play, section == 2) { section = if (section == 2) null else 2 }
         if (section == 2) Box(Modifier.weight(1f).fillMaxWidth()) { ActionsTab(repo, branch) { sectionLoading = it } }
-        if (section == null) Spacer(Modifier.weight(1f))
+        if (section == 3) Box(Modifier.weight(1f).fillMaxWidth()) { PullsTab(repo, branch) { sectionLoading = it } }
+        if (section == 4) Box(Modifier.weight(1f).fillMaxWidth()) { IssuesTab(repo) { sectionLoading = it } }
 
         HorizontalDivider()
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = { branchMenu = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                ) {
-                    Icon(imageVector = Vectors.Branch, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(branch, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Spacer(Modifier.width(2.dp))
-                    Icon(Vectors.ChevronDown, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-                DropdownMenu(expanded = branchMenu, onDismissRequest = { branchMenu = false }) {
-                    branches.forEach { b ->
-                        XedDropdownMenuItem(
-                            text = { Text(b) },
-                            onClick = {
-                                branch = b
-                                path = ""
-                                branchMenu = false
-                            },
-                        )
-                    }
-                }
-            }
             if (!isCloned) {
                 Button(
                     onClick = { GithubManager.cloneAndOpen(repo, branch) },
@@ -947,7 +1004,7 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                 ) {
                     Icon(imageVector = Vectors.Clone, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Clone", maxLines = 1)
+                    Text(xs("clone", "Clone"), maxLines = 1)
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -958,7 +1015,7 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                     ) {
                         Icon(Vectors.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Open", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(xs("open", "Open"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
                         onClick = { GithubManager.pull(repo) },
@@ -968,13 +1025,13 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                     ) {
                         Icon(Vectors.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Pull", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(xs("pull", "Pull"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Button(onClick = { showPush = true }, enabled = busy == null, modifier = Modifier.fillMaxWidth()) {
                     Icon(Vectors.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Push", maxLines = 1)
+                    Text(xs("push", "Push"), maxLines = 1)
                 }
             }
         }
@@ -997,11 +1054,26 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                     Text("Clone & edit")
                 }
             },
-            dismissButton = { TextButton(onClick = { pendingFile = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { pendingFile = null }) { Text(xs("cancel", "Cancel")) } },
         )
     }
 
     if (showPush) GitPanelDialog(repo, startTab = 0) { showPush = false }
+
+    if (confirmFork) {
+        ConfirmDialog(
+            title = "Fork ${repo.fullName}?",
+            message =
+                "Creates your own copy of this repository on GitHub and clones it to this device. " +
+                    "You can push changes to your fork and open pull requests from it.",
+            confirmLabel = "Fork and clone",
+            onDismiss = { confirmFork = false },
+            onConfirm = {
+                confirmFork = false
+                GithubManager.forkAndClone(repo)
+            },
+        )
+    }
 }
 
 @Composable
@@ -1013,27 +1085,6 @@ private fun EntryRow(name: String, isDir: Boolean, modifier: Modifier = Modifier
         FileNameIcon(fileName = name, isDirectory = isDir)
         Spacer(Modifier.width(8.dp))
         Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
-    }
-}
-
-@Composable
-private fun AccordionHeader(title: String, icon: ImageVector, expanded: Boolean, showDivider: Boolean = true, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        if (showDivider) HorizontalDivider()
-        Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(10.dp))
-            Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            Icon(
-                Vectors.ChevronDown,
-                contentDescription = if (expanded) "Collapse" else "Expand",
-                modifier = Modifier.size(20.dp).rotate(if (expanded) 180f else 0f),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
 

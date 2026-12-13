@@ -7,8 +7,11 @@ import org.eclipse.jgit.api.CreateBranchCommand
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.ListBranchCommand
 import org.eclipse.jgit.api.RebaseCommand
+import org.eclipse.jgit.api.RebaseResult
 import org.eclipse.jgit.api.ResetCommand
 import org.eclipse.jgit.api.errors.CheckoutConflictException
+import org.eclipse.jgit.api.errors.RefAlreadyExistsException
+import org.eclipse.jgit.api.errors.StashApplyFailureException
 import org.eclipse.jgit.diff.DiffAlgorithm
 import org.eclipse.jgit.diff.DiffEntry
 import org.eclipse.jgit.diff.DiffFormatter
@@ -17,6 +20,7 @@ import org.eclipse.jgit.diff.RawText
 import org.eclipse.jgit.diff.RawTextComparator
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.ProgressMonitor
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.lib.RepositoryState
@@ -26,6 +30,7 @@ import org.eclipse.jgit.revplot.PlotWalk
 import org.eclipse.jgit.revwalk.RevSort
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.transport.CredentialsProvider
+import org.eclipse.jgit.transport.RefSpec
 import org.eclipse.jgit.transport.RemoteRefUpdate
 import org.eclipse.jgit.treewalk.AbstractTreeIterator
 import org.eclipse.jgit.treewalk.CanonicalTreeParser
@@ -62,6 +67,10 @@ data class CommitInfo(
     val lane: Int,
     val refs: List<String>,
 )
+
+data class TagInfo(val name: String, val hash: String, val message: String?)
+
+data class StashInfo(val index: Int, val message: String, val time: Long)
 
 data class RepoStatus(
     val branch: String,
@@ -165,7 +174,10 @@ internal object GitOps {
         return Git.open(dir).use { git ->
             val keep = selected.map { it.path }.toSet()
             for (c in all) {
-                if (c.path !in keep) runCatching { git.reset().addPath(c.path).call() }
+                if (c.path !in keep) {
+                    runCatching { git.reset().addPath(c.path).call() }
+                        .onFailure { runCatching { git.rm().setCached(true).addFilepattern(c.path).call() } }
+                }
             }
             for (c in selected) {
                 when (c.kind) {
@@ -249,12 +261,30 @@ internal object GitOps {
                     }
                 }
             }
+            if (problems.isEmpty()) runCatching { ensureUpstream(git.repository) }
             when {
                 problems.isNotEmpty() -> OpResult(false, problems.joinToString("\n"))
                 anyPushed -> OpResult(true, "Pushed $branch")
                 else -> OpResult(true, "Everything is already up to date")
             }
         }
+
+    fun ensureUpstream(dir: File) {
+        Git.open(dir).use { ensureUpstream(it.repository) }
+    }
+
+    private fun ensureUpstream(repo: Repository) {
+        val full = repo.fullBranch ?: return
+        if (!full.startsWith(Constants.R_HEADS)) return
+        val branch = full.removePrefix(Constants.R_HEADS)
+        val config = repo.config
+        if (config.getString("remote", ORIGIN, "url") == null) return
+        if (!config.getString("branch", branch, "merge").isNullOrBlank()) return
+        if (repo.findRef("${Constants.R_REMOTES}$ORIGIN/$branch") == null) return
+        config.setString("branch", branch, "remote", ORIGIN)
+        config.setString("branch", branch, "merge", Constants.R_HEADS + branch)
+        config.save()
+    }
 
     fun fetch(dir: File, creds: CredentialsProvider, monitor: ProgressMonitor): String =
         Git.open(dir).use { git ->
@@ -291,7 +321,7 @@ internal object GitOps {
             block()
         } catch (e: CheckoutConflictException) {
             val files = e.conflictingPaths.take(4).joinToString(", ")
-            throw FriendlyException("You have local changes in $files. Commit or discard them first.")
+            throw FriendlyException("You have local changes in $files. Commit, stash or discard them first.")
         }
 
     fun checkout(dir: File, name: String, remote: Boolean) {
@@ -344,6 +374,11 @@ internal object GitOps {
                         false,
                         "Merge has conflicts in ${r.conflicts.size} file(s). Resolve them in the editor, then commit.",
                     )
+                r.failingPaths != null ->
+                    OpResult(
+                        false,
+                        "Local changes in ${r.failingPaths.keys.take(4).joinToString(", ")} would be overwritten. Commit or discard them first.",
+                    )
                 else -> OpResult(false, "Merge failed: ${r.mergeStatus}")
             }
         }
@@ -353,6 +388,8 @@ internal object GitOps {
             val r = git.rebase().setUpstream(name).call()
             if (r.status.isSuccessful) {
                 OpResult(true, "Rebased onto $name")
+            } else if (r.status == RebaseResult.Status.UNCOMMITTED_CHANGES) {
+                OpResult(false, "You have uncommitted changes. Commit or discard them first.")
             } else {
                 runCatching { git.rebase().setOperation(RebaseCommand.Operation.ABORT).call() }
                 OpResult(false, "Rebase hit conflicts (${r.status}) and was cancelled. Nothing changed. Try merge instead.")
@@ -468,6 +505,125 @@ internal object GitOps {
                 }
             }
         }
+
+    private val chunks = Regex("\\d+|\\D+")
+
+    private fun naturalCompare(a: String, b: String): Int {
+        val x = chunks.findAll(a).map { it.value }.toList()
+        val y = chunks.findAll(b).map { it.value }.toList()
+        for (i in 0 until minOf(x.size, y.size)) {
+            val p = x[i]
+            val q = y[i]
+            val c = if (p[0].isDigit() && q[0].isDigit()) p.toBigInteger().compareTo(q.toBigInteger()) else p.compareTo(q)
+            if (c != 0) return c
+        }
+        return x.size - y.size
+    }
+
+    fun tags(dir: File): List<TagInfo> =
+        Git.open(dir).use { git ->
+            val repo = git.repository
+            RevWalk(repo).use { walk ->
+                git.tagList()
+                    .call()
+                    .map { ref ->
+                        val peeled = repo.refDatabase.peel(ref)
+                        val annotated = peeled.peeledObjectId != null
+                        val target = peeled.peeledObjectId ?: ref.objectId
+                        val message =
+                            if (annotated) runCatching { walk.parseTag(ref.objectId).fullMessage.trim() }.getOrNull() else null
+                        TagInfo(Repository.shortenRefName(ref.name), target.name.take(7), message?.takeIf { it.isNotBlank() })
+                    }
+                    .sortedWith { a, b -> naturalCompare(b.name, a.name) }
+            }
+        }
+
+    fun createTag(dir: File, name: String, message: String, taggerName: String, taggerEmail: String) {
+        if (!Repository.isValidRefName(Constants.R_TAGS + name)) {
+            throw FriendlyException("\"$name\" is not a valid tag name.")
+        }
+        Git.open(dir).use { git ->
+            if (git.repository.resolve(Constants.HEAD) == null) throw FriendlyException("Commit something before creating a tag.")
+            val cmd = git.tag().setName(name).setSigned(false)
+            if (message.isNotBlank()) {
+                cmd.setAnnotated(true).setMessage(message).setTagger(PersonIdent(taggerName, taggerEmail))
+            } else {
+                cmd.setAnnotated(false)
+            }
+            try {
+                cmd.call()
+            } catch (e: RefAlreadyExistsException) {
+                throw FriendlyException("A tag named \"$name\" already exists.")
+            }
+        }
+    }
+
+    fun deleteTag(dir: File, name: String) {
+        Git.open(dir).use { git -> git.tagDelete().setTags(name).call() }
+    }
+
+    fun pushTag(dir: File, name: String, delete: Boolean, creds: CredentialsProvider, monitor: ProgressMonitor): OpResult =
+        Git.open(dir).use { git ->
+            val ref = Constants.R_TAGS + name
+            val spec = if (delete) RefSpec(":$ref") else RefSpec("$ref:$ref")
+            val results =
+                git.push().setRemote(ORIGIN).setRefSpecs(spec).setCredentialsProvider(creds).setProgressMonitor(monitor).call()
+            val problems =
+                results
+                    .flatMap { it.remoteUpdates }
+                    .filter { it.status != RemoteRefUpdate.Status.OK && it.status != RemoteRefUpdate.Status.UP_TO_DATE }
+                    .map {
+                        when (it.status) {
+                            RemoteRefUpdate.Status.NON_EXISTING -> "The tag $name is not on GitHub."
+                            RemoteRefUpdate.Status.REJECTED_OTHER_REASON,
+                            RemoteRefUpdate.Status.REJECTED_REMOTE_CHANGED,
+                            RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD ->
+                                "GitHub rejected the tag${it.message?.let { m -> ": $m" }.orEmpty()}"
+                            else -> "${it.remoteName}: ${it.status}${it.message?.let { m -> " ($m)" }.orEmpty()}"
+                        }
+                    }
+            if (problems.isEmpty()) {
+                OpResult(true, if (delete) "Deleted $name on GitHub" else "Pushed tag $name")
+            } else {
+                OpResult(false, problems.joinToString("\n"))
+            }
+        }
+
+    fun stashes(dir: File): List<StashInfo> =
+        Git.open(dir).use { git ->
+            git.stashList().call().mapIndexed { i, c ->
+                StashInfo(i, c.fullMessage.trim().lineSequence().firstOrNull().orEmpty(), c.commitTime.toLong() * 1000)
+            }
+        }
+
+    fun stash(dir: File, message: String, includeUntracked: Boolean): OpResult =
+        Git.open(dir).use { git ->
+            if (git.repository.resolve(Constants.HEAD) == null) {
+                throw FriendlyException("Commit something first. There is nothing to stash on top of yet.")
+            }
+            val cmd = git.stashCreate().setIncludeUntracked(includeUntracked)
+            if (message.isNotBlank()) {
+                cmd.setWorkingDirectoryMessage(message.trim().replace("'", "''").replace("{", "'{'").replace("}", "'}'"))
+            }
+            if (cmd.call() == null) OpResult(false, "There are no local changes to stash.") else OpResult(true, "Changes stashed")
+        }
+
+    fun applyStash(dir: File, index: Int, drop: Boolean): OpResult =
+        Git.open(dir).use { git ->
+            try {
+                git.stashApply().setStashRef("stash@{$index}").call()
+            } catch (e: StashApplyFailureException) {
+                throw FriendlyException("This stash conflicts with your current changes. Commit or discard them first.")
+            } catch (e: CheckoutConflictException) {
+                throw FriendlyException("This stash conflicts with your current changes. Commit or discard them first.")
+            }
+            if (drop) git.stashDrop().setStashRef(index).call()
+            OpResult(true, if (drop) "Applied and removed the stash" else "Applied the stash")
+        }
+
+    fun dropStash(dir: File, index: Int) {
+        Git.open(dir).use { git -> git.stashDrop().setStashRef(index).call() }
+    }
 
     fun fullMessage(dir: File, hash: String): String =
         Git.open(dir).use { git ->

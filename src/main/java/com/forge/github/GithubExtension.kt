@@ -12,6 +12,7 @@ class GithubExtension(context: ExtensionContext) : ExtensionAPI(context) {
     private var tab: GithubTab? = null
 
     override fun onLoad() {
+        XedRes.init(context)
         TokenStore.settings = context.settings
         GithubManager.init(context.appContext)
         tab = GithubTab().also { ServiceTabRegistry.register(it) }
@@ -26,8 +27,8 @@ class GithubExtension(context: ExtensionContext) : ExtensionAPI(context) {
         tab = null
         GitStatus.dispose()
         GithubManager.dispose()
+        XedRes.dispose()
     }
-
 }
 
 class GithubTab : ServiceTab() {

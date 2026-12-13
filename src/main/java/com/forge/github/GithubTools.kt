@@ -51,9 +51,16 @@ internal object GithubTools {
                 .removePrefix("github.com/")
                 .removeSuffix("/")
                 .removeSuffix(".git")
-        if (!slug.matches(cleaned)) return null
+        val parts = cleaned.split('/')
+        val candidate =
+            if (query.contains("github.com", ignoreCase = true) && parts.size > 2) {
+                parts[0] + "/" + parts[1].removeSuffix(".git")
+            } else {
+                cleaned
+            }
+        if (!slug.matches(candidate)) return null
         return try {
-            guard("open $cleaned") { GithubApi.getRepo(it, cleaned) }.copy(canAdmin = false)
+            guard("open $candidate") { GithubApi.getRepo(it, candidate) }.copy(canAdmin = false)
         } catch (e: FriendlyException) {
             null
         } catch (e: GithubApiException) {
@@ -110,6 +117,47 @@ internal object GithubTools {
             throw e
         }
     }
+
+    suspend fun pulls(repo: GhRepo, state: String, page: Int): List<GhPull> =
+        guard("read the pull requests of ${repo.fullName}") { GithubApi.listPulls(it, repo.fullName, state, page, PAGE_SIZE) }
+
+    suspend fun pullFiles(repo: GhRepo, pull: GhPull): List<GhPullFile> =
+        guard("read the changed files of this pull request") { GithubApi.listPullFiles(it, repo.fullName, pull.number) }
+
+    suspend fun createPull(repo: GhRepo, title: String, body: String, head: String, base: String, draft: Boolean): GhPull =
+        guard("open a pull request") { GithubApi.createPull(it, repo.fullName, title, body, head, base, draft) }
+
+    suspend fun mergePull(repo: GhRepo, pull: GhPull, method: String): String =
+        guard("merge this pull request") { GithubApi.mergePull(it, repo.fullName, pull.number, method) }
+
+    suspend fun setPullOpen(repo: GhRepo, pull: GhPull, open: Boolean): GhPull =
+        guard("change this pull request") { GithubApi.setPullOpen(it, repo.fullName, pull.number, open) }
+
+    suspend fun issues(repo: GhRepo, state: String, page: Int): IssuePage =
+        guard("read the issues of ${repo.fullName}") { GithubApi.listIssues(it, repo.fullName, state, page, PAGE_SIZE) }
+
+    suspend fun createIssue(repo: GhRepo, title: String, body: String): GhIssue =
+        guard("create an issue") { GithubApi.createIssue(it, repo.fullName, title, body) }
+
+    suspend fun setIssueOpen(repo: GhRepo, issue: GhIssue, open: Boolean): GhIssue =
+        guard("change this issue") { GithubApi.setIssueOpen(it, repo.fullName, issue.number, open) }
+
+    suspend fun comments(repo: GhRepo, number: Int): List<GhComment> =
+        guard("read the comments") { GithubApi.listComments(it, repo.fullName, number) }
+
+    suspend fun addComment(repo: GhRepo, number: Int, body: String) =
+        guard("add a comment") { GithubApi.addComment(it, repo.fullName, number, body) }
+
+    suspend fun createRelease(
+        repo: GhRepo,
+        tag: String,
+        name: String,
+        body: String,
+        draft: Boolean,
+        prerelease: Boolean,
+        target: String?,
+    ): String =
+        guard("create a release") { GithubApi.createRelease(it, repo.fullName, tag, name, body, draft, prerelease, target) }
 
     private val _downloaded = MutableStateFlow<Downloaded?>(null)
     val downloaded: StateFlow<Downloaded?> = _downloaded.asStateFlow()
@@ -206,4 +254,10 @@ internal fun formatCount(n: Int): String =
         else -> "$n"
     }
 
-internal fun formatTime(iso: String): String = iso.take(16).replace('T', ' ')
+internal fun formatTime(iso: String): String =
+    runCatching {
+            java.time.OffsetDateTime.parse(iso)
+                .atZoneSameInstant(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+        }
+        .getOrElse { iso.take(16).replace('T', ' ') }

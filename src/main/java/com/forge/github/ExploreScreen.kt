@@ -121,7 +121,7 @@ internal fun ExploreScreen(state: ExploreState, onBack: () -> Unit, onOpen: (GhR
             placeholder = { Text("Search GitHub") },
             trailingIcon =
                 if (state.query.isNotEmpty()) {
-                    { IconButton(onClick = { state.query = "" }) { Icon(Icons.Outlined.Close, contentDescription = "Clear") } }
+                    { IconButton(onClick = { state.query = "" }) { Icon(Vectors.Close, contentDescription = "Clear") } }
                 } else null,
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
@@ -161,7 +161,7 @@ internal fun ExploreScreen(state: ExploreState, onBack: () -> Unit, onOpen: (GhR
                             "Qualifiers work too, e.g. language:kotlin stars:>100.",
                     )
                 state.results.isEmpty() && !state.loading ->
-                    ForgeEmptyState(Icons.Outlined.Search, "No repositories found", "Nothing matches \"${state.query.trim()}\".")
+                    ForgeEmptyState(Vectors.Search, "No repositories found", "Nothing matches \"${state.query.trim()}\".")
                 else ->
                     LazyColumn(Modifier.fillMaxSize()) {
                         item(key = "count") {

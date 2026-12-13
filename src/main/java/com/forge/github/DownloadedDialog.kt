@@ -61,10 +61,10 @@ internal fun DownloadedDialog() {
                             }
                         }
                     ) {
-                        Text("Open")
+                        Text(xs("open", "Open"))
                     }
                 }
-                TextButton(onClick = { GithubTools.clearDownloaded() }) { Text("Close") }
+                TextButton(onClick = { GithubTools.clearDownloaded() }) { Text(xs("close", "Close")) }
             }
         },
     )

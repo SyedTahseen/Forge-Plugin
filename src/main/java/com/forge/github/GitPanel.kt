@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,7 +46,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +58,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -93,7 +99,7 @@ internal fun task(dir: File, label: String, op: () -> String?) {
     }
 }
 
-private fun taskResult(dir: File, label: String, op: () -> OpResult) {
+internal fun taskResult(dir: File, label: String, op: () -> OpResult) {
     GithubManager.runBusy(label) {
         val result = withContext(Dispatchers.IO) { op() }
         GithubManager.report(result)
@@ -133,7 +139,7 @@ private fun PanelBody(repo: GhRepo, startTab: Int, onDismiss: () -> Unit) {
         ForgeToolbar(
             left = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "Close") }
+                    IconButton(onClick = onDismiss) { Icon(Vectors.Close, contentDescription = xs("close", "Close")) }
                     Column {
                         Text(repo.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
@@ -146,23 +152,71 @@ private fun PanelBody(repo: GhRepo, startTab: Int, onDismiss: () -> Unit) {
                     }
                 }
             },
-            right = { IconButton(onClick = { GitStatus.refresh(dir) }) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh") } },
+            right = { IconButton(onClick = { GitStatus.refresh(dir) }) { Icon(Vectors.Refresh, contentDescription = "Refresh") } },
         )
         ErrorBanner()
 
-        val labels = listOf("Changes${status?.changes?.size?.takeIf { it > 0 }?.let { " ($it)" }.orEmpty()}", "Branches", "History")
-        SecondaryTabRow(selectedTabIndex = tab, modifier = Modifier.fillMaxWidth(), divider = {}) {
-            labels.forEachIndexed { i, label ->
-                XedTab(selected = tab == i, onClick = { tab = i }, text = { Text(label, style = MaterialTheme.typography.titleSmall) })
-            }
-        }
+        val labels =
+            listOf(
+                xs("changes", "Changes") + status?.changes?.size?.takeIf { it > 0 }?.let { " ($it)" }.orEmpty(),
+                "Branches",
+                xs("history", "History"),
+                "Tags",
+                "Stash",
+            )
+        GitTabBar(labels = labels, selected = tab, onSelect = { tab = it })
         HorizontalDivider()
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 0 -> ChangesTab(dir, status, onDismiss)
                 1 -> BranchesTab(dir, status)
-                else -> HistoryTab(dir, onDismiss)
+                2 -> HistoryTab(dir, onDismiss)
+                3 -> TagsTab(repo, dir)
+                else -> StashTab(dir)
+            }
+        }
+    }
+}
+
+/** Horizontally scrollable tab bar: every label keeps its natural width, and the selected tab is scrolled into view. */
+@Composable
+internal fun GitTabBar(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val scroll = rememberScrollState()
+    val lefts = remember { IntArray(8) }
+    val widths = remember { IntArray(8) }
+    val accent = MaterialTheme.colorScheme.primary
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val viewport = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.roundToPx() }
+        LaunchedEffect(selected, labels.size, viewport) {
+            if (selected in lefts.indices && widths[selected] > 0) {
+                scroll.animateScrollTo((lefts[selected] - (viewport - widths[selected]) / 2).coerceAtLeast(0))
+            }
+        }
+        Row(Modifier.horizontalScroll(scroll)) {
+            labels.forEachIndexed { i, label ->
+                Box(
+                    Modifier.widthIn(min = 72.dp)
+                        .onGloballyPositioned {
+                            if (i in lefts.indices) {
+                                lefts[i] = it.positionInParent().x.toInt()
+                                widths[i] = it.size.width
+                            }
+                        }
+                        .drawBehind {
+                            if (i == selected) {
+                                val h = 3.dp.toPx()
+                                drawLine(accent, Offset(12.dp.toPx(), size.height - h / 2), Offset(size.width - 12.dp.toPx(), size.height - h / 2), strokeWidth = h)
+                            }
+                        },
+                    propagateMinConstraints = true,
+                ) {
+                    XedTab(
+                        selected = selected == i,
+                        onClick = { onSelect(i) },
+                        text = { Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false) },
+                    )
+                }
             }
         }
     }
@@ -184,6 +238,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
     var discardOf by remember { mutableStateOf<FileChange?>(null) }
     var confirmForce by remember { mutableStateOf(false) }
     var confirmAbort by remember { mutableStateOf(false) }
+    var viewDiff by remember { mutableStateOf<DiffTarget?>(null) }
 
     val selected = changes.filter { it.path !in unchecked }
     val allChecked = changes.isNotEmpty() && selected.size == changes.size
@@ -204,10 +259,12 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
         amend = false
         force = false
         GithubManager.runBusy(if (push) "Committing & pushing…" else "Committing…") {
+            var committed = false
             val result =
                 withContext(Dispatchers.IO) {
                     val (name, email) = GithubManager.identityFor(dir)
                     val id = GitOps.commit(dir, all, sel, msg, am, name, email)
+                    committed = true
                     if (!push) {
                         OpResult(true, "Committed $id")
                     } else {
@@ -216,6 +273,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                         else OpResult(false, "Committed $id, but the push failed:\n${r.message}")
                     }
                 }
+            if (committed) message = ""
             GithubManager.report(result)
             GitStatus.refresh(dir)
         }
@@ -239,7 +297,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { confirmAbort = true }) { Text("Abort") }
+                TextButton(onClick = { confirmAbort = true }) { Text(xs("abort", "Abort")) }
             }
         }
 
@@ -267,7 +325,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                 ) {
                     Icon(Vectors.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Push")
+                    Text(xs("push", "Push"))
                 }
             }
         }
@@ -292,12 +350,15 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                 )
             }
             HorizontalDivider()
+            val conflictsTitle = xs("conflicts", "Conflicts")
+            val changesTitle = xs("changes", "Changes")
+            val untrackedTitle = xs("untracked", "Untracked")
             LazyColumn(Modifier.weight(1f)) {
                 val groups =
                     listOf(
-                        "Conflicts" to changes.filter { it.kind == ChangeKind.CONFLICTING },
-                        "Changes" to changes.filter { it.kind != ChangeKind.CONFLICTING && it.kind != ChangeKind.UNTRACKED },
-                        "Untracked" to changes.filter { it.kind == ChangeKind.UNTRACKED },
+                        conflictsTitle to changes.filter { it.kind == ChangeKind.CONFLICTING },
+                        changesTitle to changes.filter { it.kind != ChangeKind.CONFLICTING && it.kind != ChangeKind.UNTRACKED },
+                        untrackedTitle to changes.filter { it.kind == ChangeKind.UNTRACKED },
                     )
                 groups.forEach { (title, group) ->
                     if (group.isNotEmpty()) {
@@ -307,7 +368,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                                 change = c,
                                 checked = c.path !in unchecked,
                                 onToggle = { unchecked = if (c.path in unchecked) unchecked - c.path else unchecked + c.path },
-                                onOpen = { openDiff(scope, dir, c.path, null) { onClose() } },
+                                onOpen = { viewDiff = DiffTarget(c.path, null) },
                                 onDiscard = { discardOf = c },
                             )
                         }
@@ -318,24 +379,31 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
 
         HorizontalDivider()
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(Modifier.fillMaxWidth()) {
-                ToggleRow("Amend", amend, busy == null, Modifier.weight(1f)) { amend = it }
-                ToggleRow("Force push", force, busy == null, Modifier.weight(1f), danger = true) { force = it }
-            }
             OutlinedTextField(
                 value = message,
                 onValueChange = { message = it },
                 enabled = busy == null,
-                placeholder = { Text("Commit message") },
+                placeholder = { Text(xs("commit_message", "Commit message")) },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(120.dp),
+                minLines = 1,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth(),
             )
+            Row(Modifier.fillMaxWidth()) {
+                ToggleRow("Amend", amend, busy == null, Modifier.weight(1f)) { amend = it }
+                ToggleRow("Force push", force, busy == null, Modifier.weight(1f), danger = true) { force = it }
+            }
             val canCommit = busy == null && message.isNotBlank() && (selected.isNotEmpty() || amend)
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { commit(push = false) }, enabled = canCommit, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { commit(push = false) },
+                    enabled = canCommit,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
                     Icon(Vectors.Commit, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                    Text(if (amend) "Amend commit" else "Commit", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.size(6.dp))
+                    Text(if (amend) "Amend" else "Commit", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = {
@@ -343,10 +411,11 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                         if (force) confirmForce = true else commit(push = true)
                     },
                     enabled = canCommit,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Icon(Vectors.Upload, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                    Spacer(Modifier.size(6.dp))
                     Text(if (amend) "Amend & push" else "Commit & push", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -375,6 +444,8 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
             onDismiss = { confirmForce = false },
         )
     }
+
+    viewDiff?.let { target -> FileDiffDialog(dir, target, onOpenedAsText = onClose) { viewDiff = null } }
 
     if (confirmAbort) {
         ConfirmDialog2(
@@ -411,7 +482,12 @@ private fun ChangeRow(change: FileChange, checked: Boolean, onToggle: () -> Unit
         FileNameIcon(fileName = change.path.substringAfterLast('/'), isDirectory = false)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-            Text(change.path.substringAfterLast('/'), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                change.path.substringAfterLast('/'),
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             val folder = change.path.substringBeforeLast('/', "")
             if (folder.isNotEmpty()) {
                 Text(
@@ -427,25 +503,10 @@ private fun ChangeRow(change: FileChange, checked: Boolean, onToggle: () -> Unit
     }
 }
 
-private fun openDiff(scope: CoroutineScope, dir: File, path: String, hash: String?, afterOpen: () -> Unit) {
-    scope.launch {
-        val text =
-            withContext(Dispatchers.IO) {
-                runCatching { GitOps.diff(dir, path, hash) }.getOrElse { "Could not read the diff: ${it.message}" }
-            }
-        MainActivity.instance
-            ?.viewModel
-            ?.editorManager
-            ?.addPreviewTab(title = path.substringAfterLast('/'), content = text, extension = "diff")
-        drawerStateRef.get()?.close()
-        afterOpen()
-    }
-}
-
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, enabled: Boolean, modifier: Modifier = Modifier, danger: Boolean = false, onChange: (Boolean) -> Unit) {
     Row(
-        modifier.height(40.dp).clickable(enabled = enabled) { onChange(!checked) },
+        modifier.height(36.dp).clickable(enabled = enabled) { onChange(!checked) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = checked, enabled = enabled, onCheckedChange = null)
@@ -482,7 +543,7 @@ private fun BranchesTab(dir: File, status: RepoStatus?) {
             OutlinedButton(onClick = { showNew = true }, enabled = busy == null) {
                 Icon(Vectors.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("New branch")
+                Text(xs("new_branch", "New branch"))
             }
         }
         HorizontalDivider()
@@ -521,7 +582,7 @@ private fun BranchesTab(dir: File, status: RepoStatus?) {
                             }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 if (!b.isCurrent) {
-                                    XedDropdownMenuItem(text = { Text("Checkout") }, onClick = { menu = false; checkout(b) })
+                                    XedDropdownMenuItem(text = { Text(xs("checkout", "Checkout")) }, onClick = { menu = false; checkout(b) })
                                     XedDropdownMenuItem(
                                         text = { Text("Merge into $current") },
                                         onClick = {
@@ -538,9 +599,9 @@ private fun BranchesTab(dir: File, status: RepoStatus?) {
                                     )
                                 }
                                 if (!b.isRemote) {
-                                    XedDropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renameOf = b.name })
+                                    XedDropdownMenuItem(text = { Text(xs("rename", "Rename")) }, onClick = { menu = false; renameOf = b.name })
                                     if (!b.isCurrent) {
-                                        XedDropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; deleteOf = b.name })
+                                        XedDropdownMenuItem(text = { Text(xs("delete", "Delete")) }, onClick = { menu = false; deleteOf = b.name })
                                     }
                                 }
                             }
@@ -558,7 +619,7 @@ private fun BranchesTab(dir: File, status: RepoStatus?) {
         var baseMenu by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showNew = false },
-            title = { Text("New branch") },
+            title = { Text(xs("new_branch", "New branch")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -595,10 +656,10 @@ private fun BranchesTab(dir: File, status: RepoStatus?) {
                         }
                     },
                 ) {
-                    Text("Create")
+                    Text(xs("create", "Create"))
                 }
             },
-            dismissButton = { TextButton(onClick = { showNew = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { showNew = false }) { Text(xs("cancel", "Cancel")) } },
         )
     }
 
@@ -664,6 +725,7 @@ private fun HistoryTab(dir: File, onClose: () -> Unit) {
 @Composable
 private fun CommitDialog(dir: File, commit: CommitInfo, onClose: () -> Unit, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    var viewDiff by remember { mutableStateOf<DiffTarget?>(null) }
     val context = LocalContext.current
     val dateFormat = remember { SimpleDateFormat("EEE MMM dd, yyyy HH:mm", Locale.getDefault()) }
     var files by remember(commit.hash) { mutableStateOf<List<FileChange>?>(null) }
@@ -729,17 +791,25 @@ private fun CommitDialog(dir: File, commit: CommitInfo, onClose: () -> Unit, onD
                         Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
                             for (c in f) {
                                 val color = c.kind.color()
-                                Row(Modifier.fillMaxWidth().clickable { openDiff(scope, dir, c.path, commit.hash) { onDismiss(); onClose() } }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.fillMaxWidth().clickable { viewDiff = DiffTarget(c.path, commit.hash) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(c.kind.letter, color = color, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(20.dp))
-                                    Text(c.path, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        c.path,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = color,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(xs("close", "Close")) } },
     )
+
+    viewDiff?.let { target -> FileDiffDialog(dir, target, onOpenedAsText = { onDismiss(); onClose() }) { viewDiff = null } }
 
     if (showRevert) {
         ConfirmDialog(
@@ -817,6 +887,6 @@ private fun ResetDialog(dir: File, commit: CommitInfo, onDismiss: () -> Unit, on
                 Text("Reset (${mode.label})")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(xs("cancel", "Cancel")) } },
     )
 }

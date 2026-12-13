@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.api.MergeResult
 import org.eclipse.jgit.lib.BatchingProgressMonitor
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 
@@ -80,6 +81,35 @@ object GithubManager {
 
     private val _busy = MutableStateFlow<String?>(null)
     val busy: StateFlow<String?> = _busy.asStateFlow()
+
+    private val _tokenWarning = MutableStateFlow<String?>(null)
+    val tokenWarning: StateFlow<String?> = _tokenWarning.asStateFlow()
+
+    fun clearTokenWarning() {
+        _tokenWarning.value = null
+    }
+
+    private suspend fun checkScopes(t: String) {
+        val scopes =
+            try {
+                GithubApi.tokenScopes(t)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        if (token != t) return
+        _tokenWarning.value =
+            when {
+                scopes == null -> null
+                "repo" !in scopes ->
+                    "This token is missing the 'repo' permission, so private repositories, cloning and pushing may fail. " +
+                        "Create a new token with 'repo' and 'workflow'."
+                "workflow" !in scopes ->
+                    "This token has no 'workflow' permission. Starting workflows and pushing changes to .github/workflows won't work."
+                else -> null
+            }
+    }
 
     private val _cloned = MutableStateFlow<Set<String>>(emptySet())
     val cloned: StateFlow<Set<String>> = _cloned.asStateFlow()
@@ -210,8 +240,11 @@ object GithubManager {
         _repos.value = emptyList()
         _error.value = null
         _signedIn.value = true
+        _tokenWarning.value = null
         loadAvatar(u)
         refreshRepos()
+        val checked = a.token
+        scope.launch { checkScopes(checked) }
     }
 
     private fun updateAccountProfile(u: GhUser) {
@@ -276,10 +309,12 @@ object GithubManager {
         _user.value = null
         _avatar.value = null
         _repos.value = emptyList()
+        _tokenWarning.value = null
         _signedIn.value = false
     }
 
     fun signInWithToken(pat: String) {
+        if (pat.isBlank()) return
         scope.launch {
             _error.value = null
             _loading.value = true
@@ -368,7 +403,7 @@ object GithubManager {
             e.code == 403 ->
                 FriendlyException(
                     "GitHub won't let this token $what. Classic tokens need 'repo' and 'workflow'; fine-grained tokens need " +
-                        "Actions (read, plus write to re-run or start workflows) and Contents (read). GitHub said: $m"
+                        "the matching repository permissions (Contents, Actions, Pull requests, Issues). GitHub said: $m"
                 )
             else -> e
         }
@@ -628,7 +663,10 @@ object GithubManager {
     private const val MIN_BUSY_MS = 800L
 
     internal fun runBusy(message: String, block: suspend () -> Unit) {
-        if (_busy.value != null) return
+        if (_busy.value != null) {
+            toast("Please wait, another operation is still running")
+            return
+        }
         busyLabel = message.removeSuffix("…")
         _busy.value = message
         scope.launch {
@@ -681,44 +719,113 @@ object GithubManager {
         if (relativeFile != null) _closeDrawer.tryEmit(Unit)
     }
 
-    fun cloneAndOpen(repo: GhRepo, branch: String, relativeFile: String? = null) {
-        runBusy("Cloning ${repo.fullName}…") {
-            val dir = localDir(repo)
-            if (!isCloned(repo)) {
-                try {
-                    withContext(Dispatchers.IO) {
-                        dir.deleteRecursively()
-                        dir.parentFile?.mkdirs()
-                        Git.cloneRepository()
-                            .setURI(repo.cloneUrl)
-                            .setBranch("refs/heads/$branch")
-                            .setDirectory(dir)
-                            .setCredentialsProvider(credentials())
-                            .setProgressMonitor(monitor())
-                            .call()
-                            .close()
-                        _user.value?.login?.let { login ->
-                            runCatching {
-                                Git.open(dir).use { g ->
-                                    g.repository.config.apply {
-                                        setString("forge", null, "account", login)
-                                        save()
+    private suspend fun fetchParent(repo: GhRepo): String? {
+        val t = token ?: return null
+        return try {
+            GithubApi.getRepo(t, repo.fullName).parent
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private suspend fun cloneInternal(repo: GhRepo, branch: String, relativeFile: String?) {
+        val dir = localDir(repo)
+        if (!isCloned(repo)) {
+            val leftovers = dir.list()?.filter { it != ".git" }.orEmpty()
+            if (leftovers.isNotEmpty()) {
+                throw FriendlyException(
+                    "A folder named ${dir.name} already exists in Forge's folder and isn't a clone of ${repo.fullName}. Move or rename it, then clone again."
+                )
+            }
+            val parentName = repo.parent ?: if (repo.fork) fetchParent(repo) else null
+            try {
+                withContext(Dispatchers.IO) {
+                    dir.deleteRecursively()
+                    dir.parentFile?.mkdirs()
+                    Git.cloneRepository()
+                        .setURI(repo.cloneUrl)
+                        .setBranch("refs/heads/$branch")
+                        .setDirectory(dir)
+                        .setCredentialsProvider(credentials())
+                        .setProgressMonitor(monitor())
+                        .call()
+                        .close()
+                    _user.value?.login?.let { login ->
+                        runCatching {
+                            Git.open(dir).use { g ->
+                                g.repository.config.apply {
+                                    setString("forge", null, "account", login)
+                                    parentName?.let { p ->
+                                        setString("remote", "upstream", "url", "https://github.com/$p.git")
+                                        setString("remote", "upstream", "fetch", "+refs/heads/*:refs/remotes/upstream/*")
                                     }
+                                    save()
                                 }
                             }
                         }
                     }
-                } catch (e: Exception) {
-                    withContext(Dispatchers.IO) { dir.deleteRecursively() }
-                    throw e
                 }
-                refreshClonedAsync()
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { dir.deleteRecursively() }
+                throw e
             }
-            withContext(Dispatchers.IO) {
-                GitIntegration.useMainAsInitialBranch(dir, repo.defaultBranch.ifBlank { "main" })
+            refreshClonedAsync()
+        }
+        withContext(Dispatchers.IO) {
+            GitIntegration.useMainAsInitialBranch(dir, repo.defaultBranch.ifBlank { "main" })
+        }
+        GitStatus.refresh(dir)
+        openProject(dir, relativeFile)
+    }
+
+    fun cloneAndOpen(repo: GhRepo, branch: String, relativeFile: String? = null) {
+        runBusy("Cloning ${repo.fullName}…") { cloneInternal(repo, branch, relativeFile) }
+    }
+
+    fun forkAndClone(repo: GhRepo) {
+        val t = token ?: return
+        runBusy("Forking ${repo.fullName}…") {
+            val forked =
+                try {
+                    GithubApi.forkRepo(t, repo.fullName)
+                } catch (e: GithubApiException) {
+                    throw explain(e, "fork this repository")
+                }
+            progress("waiting for GitHub")
+            for (attempt in 0 until 20) {
+                val ready =
+                    try {
+                        GithubApi.listBranches(t, forked.fullName).isNotEmpty()
+                    } catch (e: GithubApiException) {
+                        false
+                    }
+                if (ready) break
+                delay(2000)
             }
-            GitStatus.refresh(dir)
-            openProject(dir, relativeFile)
+            _repos.value = listOf(forked) + _repos.value.filterNot { it.fullName == forked.fullName }
+            _newRepo.value = forked.fullName
+            cloneInternal(forked, forked.defaultBranch.ifBlank { "main" }, null)
+            toast("Forked and cloned ${forked.fullName}")
+        }
+    }
+
+    fun syncFork(repo: GhRepo, branch: String) {
+        val t = token ?: return
+        runBusy("Syncing ${repo.fullName}…") {
+            val message =
+                try {
+                    GithubApi.syncFork(t, repo.fullName, branch)
+                } catch (e: GithubApiException) {
+                    if (e.code == 409) {
+                        throw FriendlyException(
+                            "$branch has changes of its own that conflict with the original repository, so GitHub can't sync it automatically. GitHub said: ${e.message}"
+                        )
+                    }
+                    throw explain(e, "sync this fork")
+                }
+            toast(if (isCloned(repo)) "$message. Pull to get it on this device." else message)
         }
     }
 
@@ -736,23 +843,24 @@ object GithubManager {
 
     fun pull(repo: GhRepo) {
         runBusy("Pulling ${repo.fullName}…") {
-            val ok =
+            val dir = localDir(repo)
+            val problem =
                 withContext(Dispatchers.IO) {
-                    Git.open(localDir(repo)).use { git ->
-                        git.pull()
-                            .setCredentialsProvider(credentialsFor(localDir(repo)))
-                            .setProgressMonitor(monitor())
-                            .call()
-                            .isSuccessful
+                    GitOps.ensureUpstream(dir)
+                    Git.open(dir).use { git ->
+                        val r = git.pull().setCredentialsProvider(credentialsFor(dir)).setProgressMonitor(monitor()).call()
+                        val merge = r.mergeResult
+                        when {
+                            r.isSuccessful -> null
+                            merge?.mergeStatus == MergeResult.MergeStatus.FAILED ->
+                                "Local changes in ${merge?.failingPaths?.keys.orEmpty().take(4).joinToString(", ")} would be overwritten. Commit or discard them first."
+                            else -> "Pull finished with conflicts. Resolve them manually in the editor."
+                        }
                     }
                 }
-            GitStatus.refresh(localDir(repo))
+            GitStatus.refresh(dir)
             refreshTree()
-            if (ok) {
-                toast("Up to date with GitHub")
-            } else {
-                _error.value = "Pull finished with conflicts. Resolve them manually in the editor."
-            }
+            if (problem == null) toast("Up to date with GitHub") else _error.value = problem
         }
     }
 }

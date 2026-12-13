@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rk.editor.Editor
 import com.rk.editor.XedColorScheme
@@ -24,7 +25,6 @@ import com.rk.git.GitEvent
 import com.rk.tabs.editor.EditorTab
 import com.rk.theme.gitAdded
 import com.rk.theme.gitConflicted
-import com.rk.theme.gitDeleted
 import com.rk.theme.gitModified
 import com.rk.utils.toast
 import com.rk.utils.withAlpha
@@ -144,7 +144,7 @@ internal fun ChangeKind.color(): Color =
     when (this) {
         ChangeKind.ADDED,
         ChangeKind.UNTRACKED -> MaterialTheme.colorScheme.gitAdded
-        ChangeKind.DELETED -> MaterialTheme.colorScheme.gitDeleted
+        ChangeKind.DELETED -> if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFF85149) else Color(0xFFCF222E)
         ChangeKind.CONFLICTING -> MaterialTheme.colorScheme.gitConflicted
         ChangeKind.MODIFIED,
         ChangeKind.RENAMED -> MaterialTheme.colorScheme.gitModified

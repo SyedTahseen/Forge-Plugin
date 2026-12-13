@@ -34,7 +34,42 @@ data class GhRepo(
     val canAdmin: Boolean = true,
     val stars: Int = 0,
     val pushedAt: String = "",
+    val fork: Boolean = false,
+    val parent: String? = null,
 )
+
+data class GhPull(
+    val number: Int,
+    val title: String,
+    val state: String,
+    val draft: Boolean,
+    val merged: Boolean,
+    val author: String,
+    val head: String,
+    val base: String,
+    val createdAt: String,
+    val htmlUrl: String,
+    val body: String,
+    val comments: Int,
+)
+
+data class GhPullFile(val filename: String, val status: String, val additions: Int, val deletions: Int, val patch: String)
+
+data class GhIssue(
+    val number: Int,
+    val title: String,
+    val state: String,
+    val author: String,
+    val body: String,
+    val comments: Int,
+    val labels: List<String>,
+    val createdAt: String,
+    val htmlUrl: String,
+)
+
+data class IssuePage(val issues: List<GhIssue>, val rawCount: Int)
+
+data class GhComment(val author: String, val body: String, val createdAt: String)
 
 data class GhEntry(val name: String, val path: String, val isDir: Boolean)
 
@@ -85,7 +120,12 @@ data class DeviceCode(val deviceCode: String, val userCode: String, val verifica
 class GithubApiException(val code: Int, message: String) : Exception(message)
 
 object GithubApi {
-    private val http = OkHttpClient()
+    private val http =
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
     private const val API = "https://api.github.com"
 
     private fun JSONObject.str(key: String): String? = if (isNull(key)) null else optString(key)
@@ -135,6 +175,7 @@ object GithubApi {
         when (method) {
             "POST" -> builder.post(body)
             "PATCH" -> builder.patch(body)
+            "PUT" -> builder.put(body)
             "DELETE" -> builder.delete()
             else -> error("Unsupported method $method")
         }
@@ -157,6 +198,8 @@ object GithubApi {
             archived = r.optBoolean("archived"),
             canAdmin = r.optJSONObject("permissions")?.optBoolean("admin", true) ?: true,
             stars = r.optInt("stargazers_count"),
+            fork = r.optBoolean("fork"),
+            parent = r.optJSONObject("parent")?.optString("full_name")?.takeIf { it.isNotBlank() },
         )
 
     suspend fun requestDeviceCode(clientId: String): DeviceCode =
@@ -213,6 +256,23 @@ object GithubApi {
         }
     }
 
+    suspend fun tokenScopes(token: String): Set<String>? =
+        withContext(Dispatchers.IO) {
+            val request =
+                Request.Builder()
+                    .url("$API/user")
+                    .header("Authorization", "Bearer $token")
+                    .header("Accept", "application/vnd.github+json")
+                    .build()
+            http.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    null
+                } else {
+                    resp.header("X-OAuth-Scopes")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
+                }
+            }
+        }
+
     suspend fun getUser(token: String): GhUser =
         withContext(Dispatchers.IO) {
             val j = JSONObject(get(token, "$API/user"))
@@ -222,7 +282,7 @@ object GithubApi {
     suspend fun listRepos(token: String): List<GhRepo> =
         withContext(Dispatchers.IO) {
             val result = mutableListOf<GhRepo>()
-            for (page in 1..5) {
+            for (page in 1..10) {
                 val arr = JSONArray(get(token, "$API/user/repos?per_page=100&sort=pushed&page=$page"))
                 for (i in 0 until arr.length()) result += parseRepo(arr.getJSONObject(i))
                 if (arr.length() < 100) break
@@ -421,6 +481,162 @@ object GithubApi {
                 )
             }
         }
+
+    suspend fun forkRepo(token: String, fullName: String): GhRepo =
+        withContext(Dispatchers.IO) { parseRepo(JSONObject(send(token, "POST", "$API/repos/$fullName/forks"))) }
+
+    suspend fun syncFork(token: String, fullName: String, branch: String): String =
+        withContext(Dispatchers.IO) {
+            val body = send(token, "POST", "$API/repos/$fullName/merge-upstream", JSONObject().put("branch", branch))
+            runCatching { JSONObject(body).optString("message") }.getOrDefault("").ifBlank { "Fork synced" }
+        }
+
+    suspend fun createRelease(
+        token: String,
+        fullName: String,
+        tag: String,
+        name: String,
+        body: String,
+        draft: Boolean,
+        prerelease: Boolean,
+        target: String?,
+    ): String =
+        withContext(Dispatchers.IO) {
+            val json =
+                JSONObject()
+                    .put("tag_name", tag)
+                    .put("name", name)
+                    .put("body", body)
+                    .put("draft", draft)
+                    .put("prerelease", prerelease)
+            if (!target.isNullOrBlank()) json.put("target_commitish", target)
+            JSONObject(send(token, "POST", "$API/repos/$fullName/releases", json)).optString("html_url")
+        }
+
+    private fun parsePull(r: JSONObject) =
+        GhPull(
+            number = r.getInt("number"),
+            title = r.strOrEmpty("title"),
+            state = r.optString("state"),
+            draft = r.optBoolean("draft"),
+            merged = r.optBoolean("merged") || !r.isNull("merged_at"),
+            author = r.optJSONObject("user")?.optString("login").orEmpty(),
+            head = r.optJSONObject("head")?.optString("ref").orEmpty(),
+            base = r.optJSONObject("base")?.optString("ref").orEmpty(),
+            createdAt = r.optString("created_at"),
+            htmlUrl = r.optString("html_url"),
+            body = r.strOrEmpty("body"),
+            comments = r.optInt("comments"),
+        )
+
+    suspend fun listPulls(token: String, fullName: String, state: String, page: Int, perPage: Int): List<GhPull> =
+        withContext(Dispatchers.IO) {
+            val arr = JSONArray(get(token, "$API/repos/$fullName/pulls?state=$state&per_page=$perPage&page=$page"))
+            List(arr.length()) { parsePull(arr.getJSONObject(it)) }
+        }
+
+    suspend fun listPullFiles(token: String, fullName: String, number: Int): List<GhPullFile> =
+        withContext(Dispatchers.IO) {
+            val result = mutableListOf<GhPullFile>()
+            for (page in 1..3) {
+                val arr = JSONArray(get(token, "$API/repos/$fullName/pulls/$number/files?per_page=100&page=$page"))
+                for (i in 0 until arr.length()) {
+                    val f = arr.getJSONObject(i)
+                    result +=
+                        GhPullFile(
+                            filename = f.optString("filename"),
+                            status = f.optString("status"),
+                            additions = f.optInt("additions"),
+                            deletions = f.optInt("deletions"),
+                            patch = f.strOrEmpty("patch"),
+                        )
+                }
+                if (arr.length() < 100) break
+            }
+            result
+        }
+
+    suspend fun createPull(
+        token: String,
+        fullName: String,
+        title: String,
+        body: String,
+        head: String,
+        base: String,
+        draft: Boolean,
+    ): GhPull =
+        withContext(Dispatchers.IO) {
+            val json = JSONObject().put("title", title).put("body", body).put("head", head).put("base", base).put("draft", draft)
+            parsePull(JSONObject(send(token, "POST", "$API/repos/$fullName/pulls", json)))
+        }
+
+    suspend fun mergePull(token: String, fullName: String, number: Int, method: String): String =
+        withContext(Dispatchers.IO) {
+            val body = send(token, "PUT", "$API/repos/$fullName/pulls/$number/merge", JSONObject().put("merge_method", method))
+            runCatching { JSONObject(body).optString("message") }.getOrDefault("").ifBlank { "Merged" }
+        }
+
+    suspend fun setPullOpen(token: String, fullName: String, number: Int, open: Boolean): GhPull =
+        withContext(Dispatchers.IO) {
+            parsePull(
+                JSONObject(send(token, "PATCH", "$API/repos/$fullName/pulls/$number", JSONObject().put("state", if (open) "open" else "closed")))
+            )
+        }
+
+    private fun parseIssue(r: JSONObject): GhIssue {
+        val labels = r.optJSONArray("labels") ?: JSONArray()
+        return GhIssue(
+            number = r.getInt("number"),
+            title = r.strOrEmpty("title"),
+            state = r.optString("state"),
+            author = r.optJSONObject("user")?.optString("login").orEmpty(),
+            body = r.strOrEmpty("body"),
+            comments = r.optInt("comments"),
+            labels = List(labels.length()) { labels.optJSONObject(it)?.optString("name").orEmpty() }.filter { it.isNotBlank() },
+            createdAt = r.optString("created_at"),
+            htmlUrl = r.optString("html_url"),
+        )
+    }
+
+    suspend fun listIssues(token: String, fullName: String, state: String, page: Int, perPage: Int): IssuePage =
+        withContext(Dispatchers.IO) {
+            val arr = JSONArray(get(token, "$API/repos/$fullName/issues?state=$state&per_page=$perPage&page=$page"))
+            val issues = mutableListOf<GhIssue>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.has("pull_request")) issues += parseIssue(o)
+            }
+            IssuePage(issues, arr.length())
+        }
+
+    suspend fun createIssue(token: String, fullName: String, title: String, body: String): GhIssue =
+        withContext(Dispatchers.IO) {
+            val json = JSONObject().put("title", title)
+            if (body.isNotBlank()) json.put("body", body)
+            parseIssue(JSONObject(send(token, "POST", "$API/repos/$fullName/issues", json)))
+        }
+
+    suspend fun setIssueOpen(token: String, fullName: String, number: Int, open: Boolean): GhIssue =
+        withContext(Dispatchers.IO) {
+            parseIssue(
+                JSONObject(send(token, "PATCH", "$API/repos/$fullName/issues/$number", JSONObject().put("state", if (open) "open" else "closed")))
+            )
+        }
+
+    suspend fun listComments(token: String, fullName: String, number: Int): List<GhComment> =
+        withContext(Dispatchers.IO) {
+            val arr = JSONArray(get(token, "$API/repos/$fullName/issues/$number/comments?per_page=100"))
+            List(arr.length()) {
+                val c = arr.getJSONObject(it)
+                GhComment(c.optJSONObject("user")?.optString("login").orEmpty(), c.strOrEmpty("body"), c.optString("created_at"))
+            }
+        }
+
+    suspend fun addComment(token: String, fullName: String, number: Int, body: String) {
+        withContext(Dispatchers.IO) {
+            send(token, "POST", "$API/repos/$fullName/issues/$number/comments", JSONObject().put("body", body))
+        }
+    }
 
     suspend fun jobLog(token: String, fullName: String, jobId: Long): String =
         withContext(Dispatchers.IO) { get(token, "$API/repos/$fullName/actions/jobs/$jobId/logs") }

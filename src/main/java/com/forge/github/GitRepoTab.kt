@@ -51,7 +51,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 class GitRepoTab(val root: FileObject) : DrawerTab() {
-
     @Transient private var tree: FileTreeTab? = null
 
     internal fun adopt(existing: FileTreeTab) {
@@ -198,7 +197,7 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
                         ) {
                             Icon(Vectors.Fetch, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Fetch", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(xs("fetch", "Fetch"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = { GithubManager.pull(repo) },
@@ -210,7 +209,7 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
                                 Icon(Vectors.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                             Spacer(Modifier.width(4.dp))
-                            Text("Pull", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(xs("pull", "Pull"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Button(onClick = { panelTab = 0 }, enabled = busy == null, modifier = Modifier.fillMaxWidth()) {
@@ -218,7 +217,7 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
                             Icon(Vectors.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("Push", maxLines = 1)
+                        Text(xs("push", "Push"), maxLines = 1)
                     }
                 }
             }

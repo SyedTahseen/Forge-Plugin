@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rk.components.DrawerToolbar
+import com.rk.components.StateScreen
 import com.rk.components.XedDropdownMenuItem
 
 @Composable
@@ -71,6 +73,10 @@ internal fun ForgeToolbar(
 
 @Composable
 internal fun ForgeEmptyState(icon: ImageVector, title: String, subtitle: String? = null, modifier: Modifier = Modifier) {
+    if (subtitle == null) {
+        StateScreen(painter = rememberVectorPainter(icon), text = title)
+        return
+    }
     Column(
         modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,

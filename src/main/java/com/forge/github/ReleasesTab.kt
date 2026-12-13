@@ -11,12 +11,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rk.components.InfoBlock
 import com.rk.filetree.FileNameIcon
+import com.rk.utils.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -55,6 +61,7 @@ internal fun ReleasesTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> U
     var more by remember(repo) { mutableStateOf(false) }
     var expanded by remember(repo) { mutableStateOf<Long?>(null) }
     var reload by remember(repo) { mutableStateOf(0) }
+    var showNew by remember(repo) { mutableStateOf(false) }
 
     LaunchedEffect(loading) { onLoading(loading) }
     DisposableEffect(Unit) { onDispose { onLoading(false) } }
@@ -74,6 +81,19 @@ internal fun ReleasesTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> U
             error = GithubTools.describe(e)
         }
         loading = false
+    }
+
+    if (showNew) {
+        NewReleaseDialog(
+            repo = repo,
+            fixedTag = null,
+            targetBranch = branch,
+            onDismiss = { showNew = false },
+            onCreated = {
+                showNew = false
+                reload++
+            },
+        )
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -105,8 +125,13 @@ internal fun ReleasesTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> U
                             IconButton(onClick = { GithubTools.downloadSource(repo, branch) }, enabled = busy == null) {
                                 Icon(Vectors.Download, contentDescription = "Download branch as ZIP")
                             }
+                            if (repo.canAdmin) {
+                                IconButton(onClick = { showNew = true }, enabled = busy == null) {
+                                    Icon(Vectors.Add, contentDescription = "New release")
+                                }
+                            }
                             IconButton(onClick = { reload++ }) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = "Refresh releases")
+                                Icon(Vectors.Refresh, contentDescription = "Refresh releases")
                             }
                         }
                         HorizontalDivider()
@@ -273,3 +298,104 @@ internal fun DownloadRow(name: String, detail: String, enabled: Boolean, onDownl
 }
 
 private const val MAX_NOTES = 4000
+
+@Composable
+internal fun NewReleaseDialog(
+    repo: GhRepo,
+    fixedTag: String?,
+    targetBranch: String?,
+    onDismiss: () -> Unit,
+    onCreated: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var tag by remember { mutableStateOf(fixedTag.orEmpty()) }
+    var title by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf(false) }
+    var pre by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!working) onDismiss() },
+        title = { Text("New release") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (fixedTag != null) {
+                        "Push the tag first so the release points at the right commit."
+                    } else {
+                        "If the tag doesn't exist, GitHub creates it from ${targetBranch ?: repo.defaultBranch}."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = tag,
+                    onValueChange = { tag = it.replace(' ', '-') },
+                    label = { Text("Tag, e.g. v1.0.0") },
+                    singleLine = true,
+                    readOnly = fixedTag != null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Release notes (optional)") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(Modifier.fillMaxWidth().clickable { draft = !draft }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Save as draft", Modifier.weight(1f))
+                    Switch(checked = draft, onCheckedChange = { draft = it })
+                }
+                Row(Modifier.fillMaxWidth().clickable { pre = !pre }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pre-release", Modifier.weight(1f))
+                    Switch(checked = pre, onCheckedChange = { pre = it })
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = tag.isNotBlank() && !working,
+                onClick = {
+                    scope.launch {
+                        working = true
+                        error = null
+                        try {
+                            val t = tag.trim()
+                            val url =
+                                GithubTools.createRelease(
+                                    repo,
+                                    t,
+                                    title.trim().ifBlank { t },
+                                    notes,
+                                    draft,
+                                    pre,
+                                    if (fixedTag == null) (targetBranch ?: repo.defaultBranch) else null,
+                                )
+                            toast(if (draft) "Draft release saved" else "Release published")
+                            onCreated(url)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = GithubTools.describe(e)
+                        }
+                        working = false
+                    }
+                },
+            ) {
+                Text(if (working) "Creating…" else xs("create", "Create"))
+            }
+        },
+        dismissButton = { TextButton(enabled = !working, onClick = onDismiss) { Text(xs("cancel", "Cancel")) } },
+    )
+}

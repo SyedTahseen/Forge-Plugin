@@ -77,7 +77,10 @@ internal object GitStatus {
             refreshJobs.clear()
             diffJobs.values.forEach { it.cancel() }
             diffJobs.clear()
+            _repos.value = emptyMap()
+            _paths.value = emptyMap()
         }
+        _lineDiffs.value = emptyMap()
     }
 
     private fun publishPaths() {

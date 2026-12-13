@@ -201,7 +201,7 @@ internal fun ActionsTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> Un
             IconButton(onClick = { showDispatch = true }, enabled = workflows.isNotEmpty()) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = "Run workflow")
             }
-            IconButton(onClick = { reload++ }) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh runs") }
+            IconButton(onClick = { reload++ }) { Icon(Vectors.Refresh, contentDescription = "Refresh runs") }
         }
         HorizontalDivider()
         error?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
@@ -380,7 +380,7 @@ private fun DispatchDialog(
                 Text(if (running) "Starting…" else "Run")
             }
         },
-        dismissButton = { TextButton(enabled = !running, onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(enabled = !running, onClick = onDismiss) { Text(xs("cancel", "Cancel")) } },
     )
 }
 
@@ -401,26 +401,35 @@ private fun RunDialog(repo: GhRepo, initial: GhRun, onDismiss: () -> Unit) {
     var logJobId by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(initial.id, reload) {
+        var failures = 0
         while (true) {
             try {
                 val fresh = GithubTools.run(repo, initial.id)
                 run = fresh
                 jobs = GithubTools.jobs(repo, fresh)
                 artifacts =
-                    try {
-                        GithubTools.artifacts(repo, fresh)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
+                    if (fresh.status != "completed") {
                         emptyList()
+                    } else {
+                        try {
+                            GithubTools.artifacts(repo, fresh)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            emptyList()
+                        }
                     }
                 error = null
+                failures = 0
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = GithubTools.describe(e)
-                loading = false
-                break
+                failures++
+                if (failures >= 3 || jobs.isEmpty()) {
+                    error = GithubTools.describe(e)
+                    loading = false
+                    break
+                }
             }
             loading = false
             if (run.status == "completed") break
@@ -454,7 +463,7 @@ private fun RunDialog(repo: GhRepo, initial: GhRun, onDismiss: () -> Unit) {
                     extraLoading = loading || acting,
                     left = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "Close") }
+                            IconButton(onClick = onDismiss) { Icon(Vectors.Close, contentDescription = xs("close", "Close")) }
                             Column {
                                 Text(
                                     "${run.workflowName} #${run.number}",
@@ -466,7 +475,7 @@ private fun RunDialog(repo: GhRepo, initial: GhRun, onDismiss: () -> Unit) {
                             }
                         }
                     },
-                    right = { IconButton(onClick = { reload++ }) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh") } },
+                    right = { IconButton(onClick = { reload++ }) { Icon(Vectors.Refresh, contentDescription = "Refresh") } },
                 )
                 ErrorBanner()
                 error?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
@@ -521,7 +530,7 @@ private fun RunDialog(repo: GhRepo, initial: GhRun, onDismiss: () -> Unit) {
                             modifier = Modifier.weight(1f),
                             onClick = { uriHandler.openUri(run.htmlUrl.ifBlank { "https://github.com/${repo.fullName}/actions/runs/${run.id}" }) },
                         ) {
-                            Text("GitHub", maxLines = 1)
+                            Text(xs("github", "GitHub"), maxLines = 1)
                         }
                     }
 
@@ -662,7 +671,7 @@ private fun LogDialog(repo: GhRepo, job: GhJob, onDismiss: () -> Unit) {
                     extraLoading = (text == null && error == null) || isRunning,
                     left = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "Close") }
+                            IconButton(onClick = onDismiss) { Icon(Vectors.Close, contentDescription = xs("close", "Close")) }
                             Text(job.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             if (isRunning) {
                                 Spacer(Modifier.width(8.dp))
@@ -679,7 +688,7 @@ private fun LogDialog(repo: GhRepo, job: GhJob, onDismiss: () -> Unit) {
                                 toast("Log copied")
                             },
                         ) {
-                            Text("Copy")
+                            Text(xs("copy", "Copy"))
                         }
                     },
                 )
