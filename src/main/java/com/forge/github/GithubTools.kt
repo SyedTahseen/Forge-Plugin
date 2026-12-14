@@ -36,6 +36,20 @@ internal object GithubTools {
         return e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
     }
 
+    suspend fun starred(): List<GhRepo> = guard("read your starred repositories") { GithubApi.listStarred(it) }
+
+    suspend fun notifications(all: Boolean = false): List<GhNotification> =
+        guard("read your notifications") { GithubApi.listNotifications(it, all) }
+
+    suspend fun subjectState(url: String): String? = guard("read the status of a notification") { GithubApi.subjectState(it, url) }
+
+    suspend fun markNotificationRead(id: String) = guard("mark this notification as read") { GithubApi.markNotificationRead(it, id) }
+
+    suspend fun markAllNotificationsRead() = guard("mark notifications as read") { GithubApi.markAllNotificationsRead(it) }
+
+    suspend fun review(repo: GhRepo, number: Int, event: String, body: String) =
+        guard("review this pull request") { GithubApi.submitReview(it, repo.fullName, number, event, body) }
+
     suspend fun search(query: String, sort: SearchSort, page: Int): SearchPage =
         guard("search GitHub") { GithubApi.searchRepos(it, query, sort.api, page) }
 
@@ -196,10 +210,16 @@ internal object GithubTools {
             try {
                 GithubApi.download(t, url, dest) { done, total ->
                     GithubManager.progress(if (total > 0) "${done * 100 / total}%" else formatSize(done))
+                    ForgeNotifier.progress(dest.name, done, total)
                 }
             } catch (e: GithubApiException) {
+                ForgeNotifier.failed(dest.name)
                 throw GithubManager.explain(e, "download this file")
+            } catch (e: Exception) {
+                ForgeNotifier.failed(dest.name)
+                throw e
             }
+            ForgeNotifier.finished(dest.name, displayPath(dest.parentFile ?: dest))
             _downloaded.value = Downloaded(dest, dest.length())
         }
     }
@@ -256,8 +276,18 @@ internal fun formatCount(n: Int): String =
 
 internal fun formatTime(iso: String): String =
     runCatching {
-            java.time.OffsetDateTime.parse(iso)
-                .atZoneSameInstant(java.time.ZoneId.systemDefault())
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+            val then = java.time.OffsetDateTime.parse(iso).toInstant()
+            val age = java.time.Duration.between(then, java.time.Instant.now())
+            when {
+                age.isNegative || age.toMinutes() < 1 -> "just now"
+                age.toMinutes() < 60 -> "${age.toMinutes()}m ago"
+                age.toHours() < 24 -> "${age.toHours()}h ago"
+                age.toDays() < 7 -> "${age.toDays()}d ago"
+                else -> {
+                    val local = then.atZone(java.time.ZoneId.systemDefault())
+                    val pattern = if (local.year == java.time.Year.now().value) "MMM d" else "MMM d, yyyy"
+                    local.format(java.time.format.DateTimeFormatter.ofPattern(pattern))
+                }
+            }
         }
-        .getOrElse { iso.take(16).replace('T', ' ') }
+        .getOrElse { iso.take(10) }

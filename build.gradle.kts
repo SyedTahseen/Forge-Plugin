@@ -25,9 +25,15 @@ android {
 
     buildFeatures { compose = true }
 
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = false
             isDebuggable = false
             proguardFiles(file("proguard-rules.pro"))
             signingConfig = signingConfigs.getByName("debug")

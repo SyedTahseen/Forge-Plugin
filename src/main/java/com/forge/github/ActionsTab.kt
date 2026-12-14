@@ -199,19 +199,18 @@ internal fun ActionsTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> Un
                 }
             }
             IconButton(onClick = { showDispatch = true }, enabled = workflows.isNotEmpty()) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Run workflow")
+                Icon(Vectors.Play, contentDescription = "Run workflow")
             }
-            IconButton(onClick = { reload++ }) { Icon(Vectors.Refresh, contentDescription = "Refresh runs") }
         }
         HorizontalDivider()
         error?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        ForgePullRefresh(refreshing = loading, onRefresh = { reload++ }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 loading && runs.isEmpty() -> Box(Modifier.fillMaxSize())
                 runs.isEmpty() && error == null ->
                     ForgeEmptyState(
-                        Icons.Filled.PlayArrow,
+                        Vectors.Play,
                         "No workflow runs",
                         if (filter == null) "${repo.name} has no GitHub Actions runs yet." else "${filter?.name} hasn't run yet.",
                     )
@@ -220,10 +219,7 @@ internal fun ActionsTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> Un
                         items(runs, key = { it.id }) { run -> RunRow(run) { openRun = run } }
                         if (more) {
                             item(key = "more") {
-                                TextButton(
-                                    enabled = !loadingMore,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = {
+                                LoadMoreButton(loading = loadingMore, onClick = {
                                         scope.launch {
                                             loadingMore = true
                                             try {
@@ -238,10 +234,7 @@ internal fun ActionsTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> Un
                                             }
                                             loadingMore = false
                                         }
-                                    },
-                                ) {
-                                    Text(if (loadingMore) "Loading…" else "Load more")
-                                }
+                                    })
                             }
                         }
                     }
@@ -530,6 +523,8 @@ private fun RunDialog(repo: GhRepo, initial: GhRun, onDismiss: () -> Unit) {
                             modifier = Modifier.weight(1f),
                             onClick = { uriHandler.openUri(run.htmlUrl.ifBlank { "https://github.com/${repo.fullName}/actions/runs/${run.id}" }) },
                         ) {
+                            Icon(Vectors.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(xs("github", "GitHub"), maxLines = 1)
                         }
                     }

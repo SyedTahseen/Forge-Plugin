@@ -27,6 +27,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -99,7 +102,7 @@ internal fun ReleasesTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> U
     Column(Modifier.fillMaxSize()) {
         error?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        ForgePullRefresh(refreshing = loading, onRefresh = { reload++ }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (loading && releases.isEmpty()) {
                 Box(Modifier.fillMaxSize())
             } else {
@@ -130,34 +133,18 @@ internal fun ReleasesTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> U
                                     Icon(Vectors.Add, contentDescription = "New release")
                                 }
                             }
-                            IconButton(onClick = { reload++ }) {
-                                Icon(Vectors.Refresh, contentDescription = "Refresh releases")
-                            }
                         }
                         HorizontalDivider()
                     }
 
                     if (releases.isEmpty() && error == null) {
                         item(key = "empty") {
-                            Column(
-                                Modifier.fillMaxWidth().padding(32.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    Vectors.Tag,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(40.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                )
-                                Text("No releases", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "${repo.name} hasn't published a release. You can still download its source above.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
+                            ForgeEmptyState(
+                                Vectors.Tag,
+                                "No releases",
+                                "${repo.name} hasn't published a release. You can still download its source above.",
+                                Modifier.fillMaxWidth().height(300.dp),
+                            )
                         }
                     }
 
@@ -173,10 +160,7 @@ internal fun ReleasesTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> U
 
                     if (more) {
                         item(key = "more") {
-                            TextButton(
-                                enabled = !loadingMore,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
+                            LoadMoreButton(loading = loadingMore, onClick = {
                                     scope.launch {
                                         loadingMore = true
                                         try {
@@ -191,10 +175,7 @@ internal fun ReleasesTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> U
                                         }
                                         loadingMore = false
                                     }
-                                },
-                            ) {
-                                Text(if (loadingMore) "Loading…" else "Load more")
-                            }
+                                })
                         }
                     }
                 }
@@ -206,6 +187,7 @@ internal fun ReleasesTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> U
 @Composable
 private fun ReleaseRow(repo: GhRepo, release: GhRelease, expanded: Boolean, canDownload: Boolean, onToggle: () -> Unit) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     Column(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -228,7 +210,7 @@ private fun ReleaseRow(repo: GhRepo, release: GhRelease, expanded: Boolean, canD
         }
         val meta =
             listOfNotNull(
-                    release.publishedAt.take(10).takeIf { it.isNotBlank() },
+                    release.publishedAt.takeIf { it.isNotBlank() }?.let { formatTime(it) },
                     release.author.takeIf { it.isNotBlank() }?.let { "@$it" },
                     release.assets.size.takeIf { it > 0 }?.let { "$it file${if (it == 1) "" else "s"}" },
                 )
@@ -274,10 +256,18 @@ private fun ReleaseRow(repo: GhRepo, release: GhRelease, expanded: Boolean, canD
                     onDownload = { GithubTools.downloadReleaseSource(repo, release, tarball = true) },
                 )
             }
-            TextButton(onClick = { uriHandler.openUri(release.htmlUrl.ifBlank { "https://github.com/${repo.fullName}/releases" }) }) {
-                Icon(Vectors.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Open on GitHub")
+            val releaseLink = release.htmlUrl.ifBlank { "https://github.com/${repo.fullName}/releases" }
+            Row {
+                TextButton(onClick = { uriHandler.openUri(releaseLink) }) {
+                    Icon(Vectors.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("GitHub")
+                }
+                TextButton(onClick = { shareText(context, releaseLink) }) {
+                    Icon(Vectors.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share")
+                }
             }
         }
     }

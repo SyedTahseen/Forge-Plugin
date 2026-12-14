@@ -23,6 +23,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +80,7 @@ internal fun ForgeEmptyState(icon: ImageVector, title: String, subtitle: String?
         return
     }
     Column(
-        modifier.fillMaxSize().padding(24.dp),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -186,7 +188,7 @@ internal fun RepoListItem(
 
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             XedDropdownMenuItem(
-                text = { Text("Open on GitHub") },
+                text = { Text("GitHub") },
                 leadingIcon = { Icon(Vectors.OpenInNew, contentDescription = null, modifier = Modifier.size(20.dp)) },
                 onClick = {
                     menu = false
@@ -206,4 +208,17 @@ internal fun RepoListItem(
         }
     }
     HorizontalDivider()
+}
+
+@Composable
+internal fun LoadMoreButton(loading: Boolean, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        androidx.compose.material3.OutlinedButton(enabled = !loading, onClick = onClick) {
+            if (loading) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(if (loading) "Loading…" else "Load more")
+        }
+    }
 }

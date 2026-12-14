@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -56,6 +58,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -101,17 +107,26 @@ internal fun GithubPanel() {
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf<GhRepo?>(null) }
     var exploring by remember { mutableStateOf(false) }
+    var showNotifications by remember { mutableStateOf(false) }
     val explore = remember { ExploreState(scope) }
+    val openRepo: (GhRepo) -> Unit = { r ->
+        ForgePrefs.addRecentRepo(r)
+        showNotifications = false
+        selected = r
+    }
 
     LaunchedEffect(signedIn) {
         if (!signedIn) {
             selected = null
             exploring = false
+            showNotifications = false
         }
     }
     LaunchedEffect(activeUser?.login) {
         selected = null
         exploring = false
+        showNotifications = false
+        if (signedIn) ForgeNotifications.refreshCount()
     }
     LaunchedEffect(Unit) { GithubManager.closeDrawer.collect { drawerStateRef.get()?.close() } }
 
@@ -120,8 +135,9 @@ internal fun GithubPanel() {
         when {
             !signedIn || adding -> SignInScreen(adding = adding)
             repo != null -> RepoScreen(repo = repo, onBack = { selected = null })
-            exploring -> ExploreScreen(state = explore, onBack = { exploring = false }, onOpen = { selected = it })
-            else -> RepoListScreen(onOpen = { selected = it }, onExplore = { exploring = true })
+            exploring -> ExploreScreen(state = explore, onBack = { exploring = false }, onOpen = openRepo)
+            showNotifications -> NotificationsScreen(onBack = { showNotifications = false }, onOpenRepo = openRepo)
+            else -> RepoListScreen(onOpen = openRepo, onExplore = { exploring = true }, onNotifications = { showNotifications = true })
         }
         DownloadedDialog()
     }
@@ -157,9 +173,12 @@ private fun SignInScreen(adding: Boolean) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val minHeight = maxHeight
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minHeight).padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
         Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
@@ -169,20 +188,18 @@ private fun SignInScreen(adding: Boolean) {
                 Icon(Vectors.GitHub, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(28.dp))
             }
             Text(if (adding) "Add account" else "Welcome to Forge", style = MaterialTheme.typography.titleLarge)
-            if (!adding) {
-                Text(
-                    "Sign in to browse your repositories, edit files in tabs and push changes.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            Text(
+                "Sign in to browse your repositories, edit files in tabs and push changes.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
         }
         ErrorBanner()
 
         val code = deviceCode
         if (code != null) {
-            Text("Enter this code on GitHub:", style = MaterialTheme.typography.bodyMedium)
+            Text("Enter this code on GitHub:", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
             XedCard(Modifier.fillMaxWidth()) {
                 SelectionContainer {
                     Text(
@@ -217,16 +234,12 @@ private fun SignInScreen(adding: Boolean) {
                 }
                 HorizontalDivider()
                 Text("Or use a personal access token", style = MaterialTheme.typography.labelLarge)
-            } else {
-                Text(
-                    "Paste a personal access token to sign in. It needs the repo and workflow permissions, plus delete_repo if you want to delete repositories from here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
             }
             OutlinedTextField(
                 value = token,
                 onValueChange = { token = it },
                 label = { Text("Personal access token") },
+                shape = RoundedCornerShape(12.dp),
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
@@ -246,9 +259,12 @@ private fun SignInScreen(adding: Boolean) {
                     uriHandler.openUri("https://github.com/settings/tokens/new?scopes=repo,workflow,delete_repo&description=Forge%20Editor")
                 }
             ) {
-                Text("Create a token on GitHub")
+                Text("Get token")
+                Spacer(Modifier.width(6.dp))
+                Icon(Vectors.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
             }
         }
+    }
     }
 }
 
@@ -278,13 +294,19 @@ private fun isValidRepoName(name: String): Boolean =
         name.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' || it == '.' }
 
 @Composable
-private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
+private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit, onNotifications: () -> Unit) {
     val user by GithubManager.user.collectAsStateWithLifecycle()
     val avatar by GithubManager.avatar.collectAsStateWithLifecycle()
     val repos by GithubManager.repos.collectAsStateWithLifecycle()
     val loading by GithubManager.loading.collectAsStateWithLifecycle()
     val cloned by GithubManager.cloned.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
+    var filter by remember { mutableIntStateOf(0) }
+    var starred by remember { mutableStateOf<List<GhRepo>?>(null) }
+    var starredLoading by remember { mutableStateOf(false) }
+    var starredReload by remember { mutableIntStateOf(0) }
+    val recent by ForgePrefs.recentRepos.collectAsStateWithLifecycle()
+    val unread by ForgeNotifications.unread.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<RepoDialog?>(null) }
     val accounts by GithubManager.accounts.collectAsStateWithLifecycle()
     var accountMenu by remember { mutableStateOf(false) }
@@ -300,15 +322,38 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
         }
     }
 
+    LaunchedEffect(Unit) { ForgePrefs.loadRecentRepos() }
+    LaunchedEffect(filter, user?.login, starredReload) {
+        if (filter == 1 && starred == null) {
+            starredLoading = true
+            try {
+                starred = GithubTools.starred()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                starred = emptyList()
+                GithubManager.fail(e)
+            }
+            starredLoading = false
+        }
+    }
+    LaunchedEffect(user?.login) { starred = null }
+
+    val source =
+        when (filter) {
+            1 -> starred.orEmpty()
+            2 -> recent
+            else -> repos
+        }
     val filtered =
-        remember(repos, query) {
-            if (query.isBlank()) repos
-            else repos.filter { it.fullName.contains(query, true) || it.description?.contains(query, true) == true }
+        remember(source, query) {
+            if (query.isBlank()) source
+            else source.filter { it.fullName.contains(query, true) || it.description?.contains(query, true) == true }
         }
 
     Column(Modifier.fillMaxSize()) {
         ForgeToolbar(
-            extraLoading = loading,
+            extraLoading = loading || starredLoading,
             showDivider = false,
             left = {
                 Box {
@@ -343,7 +388,7 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = 8.dp).widthIn(max = 150.dp),
                         )
-                        Icon(Icons.Filled.ArrowDropDown, contentDescription = "Switch account", modifier = Modifier.size(20.dp))
+                        Icon(Vectors.ChevronDown, contentDescription = "Switch account", modifier = Modifier.size(20.dp))
                     }
                     DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
                         accounts.forEach { a ->
@@ -357,7 +402,7 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
                                         }
                                     }
                                 },
-                                trailingIcon = { if (active) Icon(Icons.Filled.Check, contentDescription = "Active", modifier = Modifier.size(18.dp)) },
+                                trailingIcon = { if (active) Icon(Vectors.Check, contentDescription = "Active", modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     accountMenu = false
                                     GithubManager.switchAccount(a.login)
@@ -377,24 +422,32 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
                 }
             },
             right = {
-                IconButton(onClick = { dialog = RepoDialog.Create }) { Icon(Vectors.Add, contentDescription = "New repository") }
+                IconButton(onClick = onNotifications) {
+                    BadgedBox(
+                        badge = {
+                            if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) }
+                        }
+                    ) {
+                        Icon(Vectors.Notifications, contentDescription = "Notifications")
+                    }
+                }
                 Box {
-                    IconButton(onClick = { optionsMenu = true }) { Icon(Icons.Filled.Menu, contentDescription = "Menu") }
+                    IconButton(onClick = { optionsMenu = true }) { Icon(Vectors.Menu, contentDescription = "Menu") }
                     DropdownMenu(expanded = optionsMenu, onDismissRequest = { optionsMenu = false }) {
+                        XedDropdownMenuItem(
+                            text = { Text("New repository") },
+                            leadingIcon = { Icon(Vectors.Add, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                            onClick = {
+                                optionsMenu = false
+                                dialog = RepoDialog.Create
+                            },
+                        )
                         XedDropdownMenuItem(
                             text = { Text("Search GitHub") },
                             leadingIcon = { Icon(Vectors.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
                             onClick = {
                                 optionsMenu = false
                                 onExplore()
-                            },
-                        )
-                        XedDropdownMenuItem(
-                            text = { Text(xs("refresh", "Refresh")) },
-                            leadingIcon = { Icon(Vectors.Refresh, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                            onClick = {
-                                optionsMenu = false
-                                GithubManager.refreshRepos()
                             },
                         )
                         HorizontalDivider()
@@ -425,6 +478,14 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf("All", "Starred", "Recent").forEachIndexed { i, label ->
+                FilterChip(selected = filter == i, onClick = { filter = i }, label = { Text(label) })
+            }
+        }
         Text(
             buildString {
                 append("${repos.size} repositories")
@@ -437,12 +498,23 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         )
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        ForgePullRefresh(
+            refreshing = loading || starredLoading,
+            onRefresh = {
+                if (filter == 1) {
+                    starred = null
+                    starredReload++
+                } else {
+                    GithubManager.refreshRepos()
+                }
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
             if (filtered.isEmpty() && !loading) {
                 ForgeEmptyState(
                     Vectors.Branch,
-                    if (query.isBlank()) "No repositories" else "No matches",
-                    if (query.isBlank()) "Repositories you can access appear here." else "Nothing matches \"$query\".",
+                    if (query.isBlank()) (if (filter == 1) "No starred repositories" else if (filter == 2) "No recent repositories" else "No repositories") else "No matches",
+                    if (query.isBlank()) (if (filter == 1) "Repositories you star on GitHub appear here." else if (filter == 2) "Repositories you open appear here." else "Repositories you can access appear here.") else "Nothing matches \"$query\".",
                 )
             } else {
                 LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -529,7 +601,7 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit) {
 @Composable
 private fun RepoRow(repo: GhRepo, isCloned: Boolean, onClick: () -> Unit, onAction: (RepoAction) -> Unit) {
     val meta =
-        listOfNotNull(repo.language, repo.pushedAt.take(10).takeIf { it.isNotBlank() }?.let { "pushed $it" })
+        listOfNotNull(repo.language, repo.pushedAt.takeIf { it.isNotBlank() }?.let { "pushed ${formatTime(it)}" })
             .joinToString(" · ")
     RepoListItem(
         repo = repo,
@@ -541,7 +613,7 @@ private fun RepoRow(repo: GhRepo, isCloned: Boolean, onClick: () -> Unit, onActi
     ) { closeMenu ->
         if (repo.canAdmin) {
             XedDropdownMenuItem(
-                text = { Text("Edit details…") },
+                text = { Text("Edit details") },
                 leadingIcon = { Icon(Vectors.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
                 onClick = {
                     closeMenu()
@@ -569,7 +641,7 @@ private fun RepoRow(repo: GhRepo, isCloned: Boolean, onClick: () -> Unit, onActi
         }
         if (repo.canAdmin) {
             XedDropdownMenuItem(
-                text = { Text("Delete repository…", color = MaterialTheme.colorScheme.error) },
+                text = { Text("Delete repository", color = MaterialTheme.colorScheme.error) },
                 leadingIcon = {
                     Icon(
                         Vectors.Delete,
@@ -775,25 +847,30 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
     val busy by GithubManager.busy.collectAsStateWithLifecycle()
 
     var branches by remember { mutableStateOf(listOf(repo.defaultBranch)) }
-    var branch by remember { mutableStateOf(repo.defaultBranch) }
+    var branch by remember { mutableStateOf(ForgeSession.branch(repo) ?: repo.defaultBranch) }
     var path by remember { mutableStateOf("") }
+    var filesReload by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<GhEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var listError by remember { mutableStateOf<String?>(null) }
     var branchMenu by remember { mutableStateOf(false) }
     var pendingFile by remember { mutableStateOf<GhEntry?>(null) }
     var showPush by remember { mutableStateOf(false) }
-    var section by remember(repo) { mutableIntStateOf(0) }
+    var section by remember(repo) { mutableIntStateOf(ForgeSession.section(repo)) }
     var sectionLoading by remember(repo) { mutableStateOf(false) }
     val me by GithubManager.user.collectAsStateWithLifecycle()
     var repoMenu by remember { mutableStateOf(false) }
     var confirmFork by remember { mutableStateOf(false) }
     val repoUri = LocalUriHandler.current
+    val repoContext = LocalContext.current
 
     LaunchedEffect(repo) {
         try {
             val names = GithubManager.branches(repo)
-            if (names.isNotEmpty()) branches = names
+            if (names.isNotEmpty()) {
+                branches = names
+                if (branch !in names) branch = repo.defaultBranch
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -821,7 +898,10 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
             }
     }
 
-    LaunchedEffect(repo, branch, path) {
+    LaunchedEffect(section) { ForgeSession.setSection(repo, section) }
+    LaunchedEffect(branch) { ForgeSession.setBranch(repo, branch) }
+
+    LaunchedEffect(repo, branch, path, filesReload) {
         loading = true
         listError = null
         try {
@@ -840,7 +920,7 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
             extraLoading = (section == 0 && loading) || sectionLoading,
             left = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = onBack) { Icon(Vectors.ArrowBack, contentDescription = "Back") }
                     Text(
                         repo.fullName,
                         style = MaterialTheme.typography.titleMedium,
@@ -852,11 +932,12 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
             },
             right = {
                 Box {
-                    IconButton(onClick = { repoMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Repository actions") }
+                    IconButton(onClick = { repoMenu = true }) { Icon(Vectors.MoreVert, contentDescription = "Repository actions") }
                     DropdownMenu(expanded = repoMenu, onDismissRequest = { repoMenu = false }) {
                         if (me?.login?.equals(repo.owner, ignoreCase = true) != true) {
                             XedDropdownMenuItem(
                                 text = { Text("Fork and clone") },
+                                leadingIcon = { Icon(Vectors.Clone, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     repoMenu = false
                                     confirmFork = true
@@ -866,6 +947,7 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                         if (repo.fork && repo.canAdmin) {
                             XedDropdownMenuItem(
                                 text = { Text("Sync fork with original") },
+                                leadingIcon = { Icon(Vectors.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     repoMenu = false
                                     GithubManager.syncFork(repo, branch)
@@ -878,6 +960,14 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                             onClick = {
                                 repoMenu = false
                                 branchMenu = true
+                            },
+                        )
+                        XedDropdownMenuItem(
+                            text = { Text("Share link") },
+                            leadingIcon = { Icon(Vectors.Share, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                repoMenu = false
+                                shareText(repoContext, repo.htmlUrl.ifBlank { "https://github.com/${repo.fullName}" })
                             },
                         )
                         XedDropdownMenuItem(
@@ -895,7 +985,7 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                                 text = { Text(b, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingIcon =
                                     if (b == branch) {
-                                        { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                        { Icon(Vectors.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
                                     } else null,
                                 onClick = {
                                     branch = b
@@ -919,7 +1009,8 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
         if (section == 0) {
             listError?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
 
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            ForgePullRefresh(refreshing = loading, onRefresh = { filesReload++ }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
                 val measurer = rememberTextMeasurer()
                 val density = LocalDensity.current
                 val nameStyle = MaterialTheme.typography.bodyMedium
@@ -985,6 +1076,7 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                     }
                 }
             }
+            }
         }
         if (section == 1) Box(Modifier.weight(1f).fillMaxWidth()) { ReleasesTab(repo, branch) { sectionLoading = it } }
         if (section == 2) Box(Modifier.weight(1f).fillMaxWidth()) { ActionsTab(repo, branch) { sectionLoading = it } }
@@ -1013,8 +1105,8 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Icon(Vectors.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Icon(Vectors.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(xs("open", "Open"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
@@ -1023,8 +1115,8 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Icon(Vectors.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Icon(Vectors.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(xs("pull", "Pull"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

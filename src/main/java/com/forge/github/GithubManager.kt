@@ -381,6 +381,8 @@ object GithubManager {
 
     internal fun accessToken(): String? = token
 
+    internal fun context(): Context = app
+
     internal fun requestCloseDrawer() {
         _closeDrawer.tryEmit(Unit)
     }

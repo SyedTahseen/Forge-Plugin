@@ -117,6 +117,17 @@ data class SearchPage(val repos: List<GhRepo>, val total: Int)
 
 data class DeviceCode(val deviceCode: String, val userCode: String, val verificationUri: String, val interval: Int)
 
+data class GhNotification(
+    val id: String,
+    val repo: String,
+    val title: String,
+    val type: String,
+    val reason: String,
+    val updatedAt: String,
+    val unread: Boolean,
+    val subjectUrl: String = "",
+)
+
 class GithubApiException(val code: Int, message: String) : Exception(message)
 
 object GithubApi {
@@ -372,6 +383,65 @@ object GithubApi {
                 total = j.optInt("total_count"),
             )
         }
+
+    suspend fun listStarred(token: String): List<GhRepo> =
+        withContext(Dispatchers.IO) {
+            val result = mutableListOf<GhRepo>()
+            for (page in 1..5) {
+                val arr = JSONArray(get(token, "$API/user/starred?per_page=100&page=$page"))
+                for (i in 0 until arr.length()) result += parseRepo(arr.getJSONObject(i))
+                if (arr.length() < 100) break
+            }
+            result
+        }
+
+    suspend fun listNotifications(token: String, all: Boolean): List<GhNotification> =
+        withContext(Dispatchers.IO) {
+            val arr = JSONArray(get(token, "$API/notifications?per_page=50" + if (all) "&all=true" else ""))
+            List(arr.length()) {
+                val n = arr.getJSONObject(it)
+                val subject = n.optJSONObject("subject")
+                GhNotification(
+                    id = n.getString("id"),
+                    repo = n.optJSONObject("repository")?.optString("full_name").orEmpty(),
+                    title = subject?.optString("title").orEmpty(),
+                    type = subject?.optString("type").orEmpty(),
+                    reason = n.optString("reason"),
+                    updatedAt = n.optString("updated_at"),
+                    unread = n.optBoolean("unread", true),
+                    subjectUrl = subject?.optString("url").orEmpty(),
+                )
+            }
+        }
+
+    suspend fun subjectState(token: String, url: String): String? =
+        withContext(Dispatchers.IO) {
+            if (!url.startsWith("$API/")) return@withContext null
+            val j = JSONObject(get(token, url))
+            when {
+                j.optBoolean("merged") || !j.isNull("merged_at") -> "merged"
+                else -> j.optString("state").takeIf { it.isNotBlank() }
+            }
+        }
+
+    suspend fun markNotificationRead(token: String, id: String) {
+        withContext(Dispatchers.IO) { send(token, "PATCH", "$API/notifications/threads/$id") }
+    }
+
+    suspend fun markAllNotificationsRead(token: String) {
+        withContext(Dispatchers.IO) { send(token, "PUT", "$API/notifications") }
+    }
+
+    suspend fun submitReview(token: String, fullName: String, number: Int, event: String, body: String) {
+        withContext(Dispatchers.IO) {
+            send(
+                token,
+                "POST",
+                "$API/repos/$fullName/pulls/$number/reviews",
+                JSONObject().put("event", event).apply { if (body.isNotBlank()) put("body", body) },
+            )
+        }
+    }
 
     suspend fun getRepo(token: String, fullName: String): GhRepo =
         withContext(Dispatchers.IO) { parseRepo(JSONObject(get(token, "$API/repos/$fullName"))) }

@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -108,12 +109,11 @@ internal fun PullsTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> Unit
             StateFilterButton(state) { state = it }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { showNew = true }, enabled = busy == null) { Icon(Vectors.Add, contentDescription = "New pull request") }
-            IconButton(onClick = { reload++ }) { Icon(Vectors.Refresh, contentDescription = "Refresh") }
         }
         HorizontalDivider()
         error?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        ForgePullRefresh(refreshing = loading, onRefresh = { reload++ }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 loading && pulls.isEmpty() -> Box(Modifier.fillMaxSize())
                 pulls.isEmpty() && error == null ->
@@ -144,10 +144,7 @@ internal fun PullsTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> Unit
                         }
                         if (more) {
                             item(key = "more") {
-                                TextButton(
-                                    enabled = !loadingMore,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = {
+                                LoadMoreButton(loading = loadingMore, onClick = {
                                         scope.launch {
                                             loadingMore = true
                                             try {
@@ -162,10 +159,7 @@ internal fun PullsTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> Unit
                                             }
                                             loadingMore = false
                                         }
-                                    },
-                                ) {
-                                    Text(if (loadingMore) "Loading…" else "Load more")
-                                }
+                                    })
                             }
                         }
                     }
@@ -311,8 +305,13 @@ private fun PullDialog(repo: GhRepo, initial: GhPull, onDismiss: () -> Unit) {
                                 Text("Reopen")
                             }
                         }
-                        TextButton(onClick = { uriHandler.openUri(pull.htmlUrl) }) { Text("Open on GitHub") }
+                        TextButton(onClick = { uriHandler.openUri(pull.htmlUrl) }) {
+                            Icon(Vectors.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("GitHub")
+                        }
                     }
+                    if (isOpen && !pull.merged) ReviewActions(repo, pull)
 
                     if (pull.body.isNotBlank()) {
                         HorizontalDivider()
@@ -523,6 +522,7 @@ internal fun CommentsSection(repo: GhRepo, number: Int) {
             value = text,
             onValueChange = { text = it },
             label = { Text("Add a comment") },
+            shape = RoundedCornerShape(12.dp),
             minLines = 2,
             modifier = Modifier.fillMaxWidth(),
         )

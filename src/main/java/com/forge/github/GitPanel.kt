@@ -134,6 +134,8 @@ private fun PanelBody(repo: GhRepo, startTab: Int, onDismiss: () -> Unit) {
     var tab by remember { mutableStateOf(startTab) }
 
     LaunchedEffect(dir) { GitStatus.refresh(dir) }
+    var panelRefreshing by remember { mutableStateOf(false) }
+    val panelScope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
         ForgeToolbar(
@@ -152,7 +154,6 @@ private fun PanelBody(repo: GhRepo, startTab: Int, onDismiss: () -> Unit) {
                     }
                 }
             },
-            right = { IconButton(onClick = { GitStatus.refresh(dir) }) { Icon(Vectors.Refresh, contentDescription = "Refresh") } },
         )
         ErrorBanner()
 
@@ -167,19 +168,29 @@ private fun PanelBody(repo: GhRepo, startTab: Int, onDismiss: () -> Unit) {
         GitTabBar(labels = labels, selected = tab, onSelect = { tab = it })
         HorizontalDivider()
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        ForgePullRefresh(
+            refreshing = panelRefreshing,
+            onRefresh = {
+                panelScope.launch {
+                    panelRefreshing = true
+                    GitStatus.refresh(dir)
+                    kotlinx.coroutines.delay(700)
+                    panelRefreshing = false
+                }
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
             when (tab) {
                 0 -> ChangesTab(dir, status, onDismiss)
                 1 -> BranchesTab(dir, status)
                 2 -> HistoryTab(dir, onDismiss)
                 3 -> TagsTab(repo, dir)
-                else -> StashTab(dir)
+                else -> StashTab(dir, status?.changes.orEmpty())
             }
         }
     }
 }
 
-/** Horizontally scrollable tab bar: every label keeps its natural width, and the selected tab is scrolled into view. */
 @Composable
 internal fun GitTabBar(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val scroll = rememberScrollState()
@@ -233,6 +244,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
     var unchecked by remember(dir) { mutableStateOf(setOf<String>()) }
     var message by remember(dir) { mutableStateOf("Update") }
     var amend by remember(dir) { mutableStateOf(false) }
+    var messageMenu by remember { mutableStateOf(false) }
     var force by remember(dir) { mutableStateOf(false) }
     var forcePushOnly by remember { mutableStateOf(false) }
     var discardOf by remember { mutableStateOf<FileChange?>(null) }
@@ -273,7 +285,10 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                         else OpResult(false, "Committed $id, but the push failed:\n${r.message}")
                     }
                 }
-            if (committed) message = ""
+            if (committed) {
+                ForgePrefs.addMessage(msg)
+                message = ""
+            }
             GithubManager.report(result)
             GitStatus.refresh(dir)
         }
@@ -298,6 +313,31 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { confirmAbort = true }) { Text(xs("abort", "Abort")) }
+            }
+        }
+
+        val conflicted = changes.filter { it.kind == ChangeKind.CONFLICTING }
+        if (conflicted.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${conflicted.size} file${if (conflicted.size == 1) "" else "s"} with conflicts. Fix them in the editor, then commit.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            GithubTools.openInEditor(File(conflicted.first().absolutePath))
+                            GithubManager.requestCloseDrawer()
+                        }
+                    }
+                ) {
+                    Text("Resolve")
+                }
             }
         }
 
@@ -332,7 +372,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
 
         if (changes.isEmpty()) {
             ForgeEmptyState(
-                Icons.Outlined.Check,
+                Vectors.Check,
                 "Working tree clean",
                 if (status == null) "Reading status…" else "Nothing to commit",
                 Modifier.weight(1f),
@@ -368,7 +408,16 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                                 change = c,
                                 checked = c.path !in unchecked,
                                 onToggle = { unchecked = if (c.path in unchecked) unchecked - c.path else unchecked + c.path },
-                                onOpen = { viewDiff = DiffTarget(c.path, null) },
+                                onOpen = {
+                                    if (c.kind == ChangeKind.CONFLICTING) {
+                                        scope.launch {
+                                            GithubTools.openInEditor(File(c.absolutePath))
+                                            GithubManager.requestCloseDrawer()
+                                        }
+                                    } else {
+                                        viewDiff = DiffTarget(c.path, null)
+                                    }
+                                },
                                 onDiscard = { discardOf = c },
                             )
                         }
@@ -384,6 +433,38 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
                 onValueChange = { message = it },
                 enabled = busy == null,
                 placeholder = { Text(xs("commit_message", "Commit message")) },
+                trailingIcon = {
+                    Box {
+                        IconButton(onClick = { messageMenu = true }, enabled = busy == null) {
+                            Icon(Vectors.ChevronDown, contentDescription = "Message templates and recent messages")
+                        }
+                        DropdownMenu(expanded = messageMenu, onDismissRequest = { messageMenu = false }) {
+                            listOf("feat:", "fix:", "docs:", "refactor:", "test:", "chore:").forEach { prefix ->
+                                XedDropdownMenuItem(
+                                    text = { Text(prefix) },
+                                    onClick = {
+                                        messageMenu = false
+                                        val body = message.trimStart().replace(Regex("^(feat|fix|docs|refactor|test|chore):\\s*"), "")
+                                        message = if (body.equals("Update", ignoreCase = true)) "$prefix " else "$prefix $body"
+                                    },
+                                )
+                            }
+                            val recentMessages = remember(messageMenu) { ForgePrefs.recentMessages() }
+                            if (recentMessages.isNotEmpty()) {
+                                HorizontalDivider()
+                                recentMessages.forEach { m ->
+                                    XedDropdownMenuItem(
+                                        text = { Text(m.lineSequence().first(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        onClick = {
+                                            messageMenu = false
+                                            message = m
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
                 shape = RoundedCornerShape(12.dp),
                 minLines = 1,
                 maxLines = 4,
@@ -517,6 +598,7 @@ private fun ToggleRow(label: String, checked: Boolean, enabled: Boolean, modifie
 
 @Composable
 private fun BranchesTab(dir: File, status: RepoStatus?) {
+    val branchCtx = androidx.compose.ui.platform.LocalContext.current
     val version by GitStatus.version.collectAsStateWithLifecycle()
     val busy by GithubManager.busy.collectAsStateWithLifecycle()
     var branches by remember { mutableStateOf<List<BranchInfo>?>(null) }
@@ -578,9 +660,17 @@ private fun BranchesTab(dir: File, status: RepoStatus?) {
                         }
                         Box {
                             IconButton(onClick = { menu = true }, enabled = busy == null) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "Branch actions")
+                                Icon(Vectors.MoreVert, contentDescription = "Branch actions")
                             }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                XedDropdownMenuItem(
+                                    text = { Text("Copy name") },
+                                    leadingIcon = { Icon(Vectors.Copy, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        menu = false
+                                        copyText(branchCtx, "branch name", b.name)
+                                    },
+                                )
                                 if (!b.isCurrent) {
                                     XedDropdownMenuItem(text = { Text(xs("checkout", "Checkout")) }, onClick = { menu = false; checkout(b) })
                                     XedDropdownMenuItem(
@@ -712,7 +802,7 @@ private fun HistoryTab(dir: File, onClose: () -> Unit) {
     val list = commits
     when {
         list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        list.isEmpty() -> ForgeEmptyState(Vectors.Branch, "No commits yet", "Commit your first change from the Changes tab.")
+        list.isEmpty() -> ForgeEmptyState(Vectors.Branch, "No commits", "Commit your first change from the Changes tab.")
         else -> {
             val xedCommits = remember(list) { list.map { GitCommit(it.hash, it.author, it.date, it.message, it.parents, it.lane) } }
             val byHash = remember(list) { list.associateBy { it.hash } }

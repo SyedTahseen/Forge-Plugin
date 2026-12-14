@@ -1,9 +1,15 @@
 package com.forge.github
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -47,6 +53,18 @@ internal object Vectors {
     val Refresh: ImageVector by lazy { XedRes.vector("refresh") ?: Icons.Outlined.Refresh }
 
     val Search: ImageVector by lazy { XedRes.vector("search") ?: Icons.Outlined.Search }
+
+    val Check: ImageVector by lazy { XedRes.vector("check") ?: Icons.Outlined.Check }
+
+    val MoreVert: ImageVector by lazy { XedRes.vector("more_vert") ?: Icons.Outlined.MoreVert }
+
+    val Menu: ImageVector by lazy { XedRes.vector("menu") ?: Icons.Outlined.Menu }
+
+    val ArrowBack: ImageVector by lazy { XedRes.vector("arrow_back") ?: Icons.AutoMirrored.Outlined.ArrowBack }
+
+    val Share: ImageVector by lazy { XedRes.vector("share") ?: Icons.Outlined.Share }
+
+    val Notifications: ImageVector by lazy { XedRes.vector("notifications") ?: Icons.Outlined.Notifications }
 
     val Add: ImageVector by lazy { XedRes.vector("add") ?: vector("add", 24f, "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z") }
 

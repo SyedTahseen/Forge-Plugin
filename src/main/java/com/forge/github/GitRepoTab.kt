@@ -157,7 +157,7 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
                                         )
                                     },
                                     trailingIcon = {
-                                        if (b.isCurrent) Icon(Icons.Filled.Check, contentDescription = "Current", modifier = Modifier.size(18.dp))
+                                        if (b.isCurrent) Icon(Vectors.Check, contentDescription = "Current", modifier = Modifier.size(18.dp))
                                     },
                                     onClick = {
                                         branchMenu = false
@@ -173,7 +173,7 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
                             }
                             HorizontalDivider()
                             XedDropdownMenuItem(
-                                text = { Text("Manage branches…") },
+                                text = { Text("Manage branches") },
                                 onClick = {
                                     branchMenu = false
                                     panelTab = 1

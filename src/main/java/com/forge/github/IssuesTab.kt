@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -87,16 +88,15 @@ internal fun IssuesTab(repo: GhRepo, onLoading: (Boolean) -> Unit = {}) {
             StateFilterButton(state) { state = it }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { showNew = true }, enabled = busy == null) { Icon(Vectors.Add, contentDescription = "New issue") }
-            IconButton(onClick = { reload++ }) { Icon(Vectors.Refresh, contentDescription = "Refresh") }
         }
         HorizontalDivider()
         error?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        ForgePullRefresh(refreshing = loading, onRefresh = { reload++ }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 loading && issues.isEmpty() -> Box(Modifier.fillMaxSize())
                 issues.isEmpty() && error == null ->
-                    ForgeEmptyState(Vectors.Tag, "No ${if (state == "all") "" else "$state "}issues", null, Modifier.fillMaxSize())
+                    ForgeEmptyState(Vectors.GitHub, "No ${if (state == "all") "" else "$state "}issues", null, Modifier.fillMaxSize())
                 else ->
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(issues, key = { it.number }) { i ->
@@ -132,10 +132,7 @@ internal fun IssuesTab(repo: GhRepo, onLoading: (Boolean) -> Unit = {}) {
                         }
                         if (more) {
                             item(key = "more") {
-                                TextButton(
-                                    enabled = !loadingMore,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = {
+                                LoadMoreButton(loading = loadingMore, onClick = {
                                         scope.launch {
                                             loadingMore = true
                                             try {
@@ -150,10 +147,7 @@ internal fun IssuesTab(repo: GhRepo, onLoading: (Boolean) -> Unit = {}) {
                                             }
                                             loadingMore = false
                                         }
-                                    },
-                                ) {
-                                    Text(if (loadingMore) "Loading…" else "Load more")
-                                }
+                                    })
                             }
                         }
                     }
@@ -246,7 +240,11 @@ private fun IssueDialog(repo: GhRepo, initial: GhIssue, onDismiss: () -> Unit) {
                         ) {
                             Text(if (issue.state == "closed") "Reopen" else "Close issue")
                         }
-                        TextButton(onClick = { uriHandler.openUri(issue.htmlUrl) }) { Text("Open on GitHub") }
+                        TextButton(onClick = { uriHandler.openUri(issue.htmlUrl) }) {
+                            Icon(Vectors.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("GitHub")
+                        }
                     }
 
                     if (issue.body.isNotBlank()) {

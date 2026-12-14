@@ -74,7 +74,7 @@ internal fun TagsTab(repo: GhRepo, dir: File) {
         when {
             list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             list.isEmpty() ->
-                ForgeEmptyState(Vectors.Tag, "No tags yet", "Tag the current commit, for example v1.0.0, then publish a release from it.", Modifier.fillMaxSize())
+                ForgeEmptyState(Vectors.Tag, "No tags", "Tag the current commit, for example v1.0.0, then publish a release from it.", Modifier.fillMaxSize())
             else ->
                 LazyColumn(Modifier.weight(1f)) {
                     items(list, key = { it.name }) { t ->
@@ -94,7 +94,7 @@ internal fun TagsTab(repo: GhRepo, dir: File) {
                             }
                             Box {
                                 IconButton(onClick = { menu = true }, enabled = busy == null) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = "Tag actions")
+                                    Icon(Vectors.MoreVert, contentDescription = "Tag actions")
                                 }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                     XedDropdownMenuItem(
@@ -107,7 +107,7 @@ internal fun TagsTab(repo: GhRepo, dir: File) {
                                         },
                                     )
                                     XedDropdownMenuItem(
-                                        text = { Text("Create release…") },
+                                        text = { Text("Create release") },
                                         onClick = {
                                             menu = false
                                             releaseOf = t
@@ -218,7 +218,7 @@ internal fun TagsTab(repo: GhRepo, dir: File) {
 }
 
 @Composable
-internal fun StashTab(dir: File) {
+internal fun StashTab(dir: File, changes: List<FileChange> = emptyList()) {
     val version by GitStatus.version.collectAsStateWithLifecycle()
     val busy by GithubManager.busy.collectAsStateWithLifecycle()
     var stashes by remember { mutableStateOf<List<StashInfo>?>(null) }
@@ -245,7 +245,7 @@ internal fun StashTab(dir: File) {
             list.isEmpty() ->
                 ForgeEmptyState(
                     Vectors.Branch,
-                    "Nothing stashed",
+                    "No stashes",
                     "Stash puts your changes aside so you can switch branches or pull, then bring them back later.",
                     Modifier.fillMaxSize(),
                 )
@@ -264,7 +264,7 @@ internal fun StashTab(dir: File) {
                             }
                             Box {
                                 IconButton(onClick = { menu = true }, enabled = busy == null) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = "Stash actions")
+                                    Icon(Vectors.MoreVert, contentDescription = "Stash actions")
                                 }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                     XedDropdownMenuItem(
@@ -309,6 +309,12 @@ internal fun StashTab(dir: File) {
                         Text("Include new files", Modifier.weight(1f))
                         Switch(checked = untracked, onCheckedChange = { untracked = it })
                     }
+                    val affected = if (untracked) changes.size else changes.count { it.kind != ChangeKind.UNTRACKED }
+                    Text(
+                        if (affected == 0) "There are no changes to stash." else "$affected file${if (affected == 1) "" else "s"} will be stashed and removed from your working tree.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             },
             confirmButton = {
