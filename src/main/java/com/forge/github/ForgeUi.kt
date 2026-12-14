@@ -1,8 +1,5 @@
 package com.forge.github
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -18,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -45,7 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rk.components.DrawerToolbar
-import com.rk.components.StateScreen
 import com.rk.components.XedDropdownMenuItem
 
 @Composable
@@ -74,11 +70,13 @@ internal fun ForgeToolbar(
 }
 
 @Composable
-internal fun ForgeEmptyState(icon: ImageVector, title: String, subtitle: String? = null, modifier: Modifier = Modifier) {
-    if (subtitle == null) {
-        StateScreen(painter = rememberVectorPainter(icon), text = title)
-        return
-    }
+internal fun ForgeEmptyState(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier,
+    extra: @Composable ColumnScope.() -> Unit = {},
+) {
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -101,7 +99,18 @@ internal fun ForgeEmptyState(icon: ImageVector, title: String, subtitle: String?
                 textAlign = TextAlign.Center,
             )
         }
+        extra()
     }
+}
+
+@Composable
+internal fun ForgeLoading(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+}
+
+@Composable
+internal fun ErrorText(message: String) {
+    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -200,8 +209,7 @@ internal fun RepoListItem(
                 leadingIcon = { Icon(Vectors.Copy, contentDescription = null, modifier = Modifier.size(20.dp)) },
                 onClick = {
                     menu = false
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Clone URL", repo.cloneUrl))
+                    copyText(context, "clone URL", repo.cloneUrl)
                 },
             )
             this.extraMenu { menu = false }

@@ -117,7 +117,7 @@ internal fun PullsTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> Unit
             when {
                 loading && pulls.isEmpty() -> Box(Modifier.fillMaxSize())
                 pulls.isEmpty() && error == null ->
-                    ForgeEmptyState(Vectors.Branch, "No ${if (state == "all") "" else "$state "}pull requests", null, Modifier.fillMaxSize())
+                    ForgeEmptyState(Vectors.Branch, "No ${if (state == "all") "" else "$state "}pull requests", "Pull requests for this repository appear here.", Modifier.fillMaxSize())
                 else ->
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(pulls, key = { it.number }) { p ->
@@ -456,7 +456,7 @@ private fun NewPullDialog(repo: GhRepo, browsingBranch: String, onDismiss: () ->
                     Text("Create as draft", Modifier.weight(1f))
                     Switch(checked = draft, onCheckedChange = { draft = it })
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                error?.let { ErrorText(it) }
             }
         },
         confirmButton = {
@@ -526,7 +526,7 @@ internal fun CommentsSection(repo: GhRepo, number: Int) {
             minLines = 2,
             modifier = Modifier.fillMaxWidth(),
         )
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        error?.let { ErrorText(it) }
         Button(
             enabled = text.isNotBlank() && !sending,
             onClick = {

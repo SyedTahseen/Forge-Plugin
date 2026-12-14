@@ -16,8 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
@@ -29,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -99,54 +95,55 @@ internal fun ReleasesTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> U
         )
     }
 
+    val sourceRow: @Composable () -> Unit = {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Source · $branch",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "Download this branch as a ZIP, no clone needed",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = { GithubTools.downloadSource(repo, branch) }, enabled = busy == null) {
+                Icon(Vectors.Download, contentDescription = "Download branch as ZIP")
+            }
+            if (repo.canAdmin) {
+                IconButton(onClick = { showNew = true }, enabled = busy == null) {
+                    Icon(Vectors.Add, contentDescription = "New release")
+                }
+            }
+        }
+        HorizontalDivider()
+    }
+
     Column(Modifier.fillMaxSize()) {
         error?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
 
         ForgePullRefresh(refreshing = loading, onRefresh = { reload++ }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (loading && releases.isEmpty()) {
                 Box(Modifier.fillMaxSize())
+            } else if (releases.isEmpty() && error == null) {
+                Column(Modifier.fillMaxSize()) {
+                    sourceRow()
+                    ForgeEmptyState(
+                        Vectors.Tag,
+                        "No releases",
+                        "${repo.name} hasn't published a release. You can still download its source above.",
+                        Modifier.weight(1f),
+                    )
+                }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    item(key = "source") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "Source · $branch",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "Download this branch as a ZIP, no clone needed",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = { GithubTools.downloadSource(repo, branch) }, enabled = busy == null) {
-                                Icon(Vectors.Download, contentDescription = "Download branch as ZIP")
-                            }
-                            if (repo.canAdmin) {
-                                IconButton(onClick = { showNew = true }, enabled = busy == null) {
-                                    Icon(Vectors.Add, contentDescription = "New release")
-                                }
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-
-                    if (releases.isEmpty() && error == null) {
-                        item(key = "empty") {
-                            ForgeEmptyState(
-                                Vectors.Tag,
-                                "No releases",
-                                "${repo.name} hasn't published a release. You can still download its source above.",
-                                Modifier.fillMaxWidth().height(300.dp),
-                            )
-                        }
-                    }
+                    item(key = "source") { sourceRow() }
 
                     items(releases, key = { it.id }) { release ->
                         ReleaseRow(
@@ -350,7 +347,7 @@ internal fun NewReleaseDialog(
                     Text("Pre-release", Modifier.weight(1f))
                     Switch(checked = pre, onCheckedChange = { pre = it })
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                error?.let { ErrorText(it) }
             }
         },
         confirmButton = {

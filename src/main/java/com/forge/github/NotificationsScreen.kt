@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Notifications
@@ -59,7 +58,8 @@ internal object ForgeNotifications {
             set(GithubTools.notifications().count { it.unread })
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            ForgeLog.w("Could not count unread notifications", e)
         }
     }
 }
@@ -137,7 +137,9 @@ internal fun NotificationsScreen(onBack: () -> Unit, onOpenRepo: (GhRepo) -> Uni
         }
 
         ForgePullRefresh(refreshing = loading, onRefresh = { reload++ }, modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (items.isEmpty() && !loading) {
+            if (items.isEmpty() && !loading && error != null) {
+                ForgeEmptyState(Vectors.Notifications, "Couldn't load notifications", "Pull down to try again.")
+            } else if (items.isEmpty() && !loading) {
                 ForgeEmptyState(
                     Vectors.Notifications,
                     if (showAll) "No notifications" else "You're all caught up",
@@ -152,7 +154,8 @@ internal fun NotificationsScreen(onBack: () -> Unit, onOpenRepo: (GhRepo) -> Uni
                                     GithubTools.subjectState(n.subjectUrl)?.let { states[n.id] = it }
                                 } catch (e: CancellationException) {
                                     throw e
-                                } catch (_: Exception) {
+                                } catch (e: Exception) {
+                                    ForgeLog.w("Could not read the status of a notification", e)
                                 }
                             }
                         }
@@ -164,6 +167,7 @@ internal fun NotificationsScreen(onBack: () -> Unit, onOpenRepo: (GhRepo) -> Uni
                                             items = items.map { if (it.id == n.id) it.copy(unread = false) else it }
                                             ForgeNotifications.set(items.count { it.unread })
                                             runCatching { GithubTools.markNotificationRead(n.id) }
+                                                .onFailure { ForgeLog.w("Could not mark a notification as read", it) }
                                         }
                                         try {
                                             GithubTools.lookup(n.repo)?.let(onOpenRepo)

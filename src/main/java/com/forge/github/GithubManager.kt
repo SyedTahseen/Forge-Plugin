@@ -70,6 +70,9 @@ object GithubManager {
     private val _repos = MutableStateFlow<List<GhRepo>>(emptyList())
     val repos: StateFlow<List<GhRepo>> = _repos.asStateFlow()
 
+    private val _reposFailed = MutableStateFlow(false)
+    val reposFailed: StateFlow<Boolean> = _reposFailed.asStateFlow()
+
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
@@ -366,13 +369,17 @@ object GithubManager {
         val who = _user.value?.login
         scope.launch {
             _loading.value = true
+            _reposFailed.value = false
             try {
                 val list = GithubApi.listRepos(t)
                 if (_user.value?.login == who) _repos.value = list
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (_user.value?.login == who) fail(e)
+                if (_user.value?.login == who) {
+                    _reposFailed.value = true
+                    fail(e)
+                }
             } finally {
                 _loading.value = false
             }
@@ -742,13 +749,21 @@ object GithubManager {
                 )
             }
             val parentName = repo.parent ?: if (repo.fork) fetchParent(repo) else null
+            val hasBranches =
+                try {
+                    branches(repo).isNotEmpty()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    true
+                }
             try {
                 withContext(Dispatchers.IO) {
                     dir.deleteRecursively()
                     dir.parentFile?.mkdirs()
                     Git.cloneRepository()
                         .setURI(repo.cloneUrl)
-                        .setBranch("refs/heads/$branch")
+                        .apply { if (hasBranches) setBranch("refs/heads/$branch") }
                         .setDirectory(dir)
                         .setCredentialsProvider(credentials())
                         .setProgressMonitor(monitor())
@@ -850,7 +865,10 @@ object GithubManager {
                 withContext(Dispatchers.IO) {
                     GitOps.ensureUpstream(dir)
                     Git.open(dir).use { git ->
-                        val r = git.pull().setCredentialsProvider(credentialsFor(dir)).setProgressMonitor(monitor()).call()
+                        val r =
+                            GitOps.withIdentity(dir, git.repository) {
+                                git.pull().setCredentialsProvider(credentialsFor(dir)).setProgressMonitor(monitor()).call()
+                            }
                         val merge = r.mergeResult
                         when {
                             r.isSuccessful -> null

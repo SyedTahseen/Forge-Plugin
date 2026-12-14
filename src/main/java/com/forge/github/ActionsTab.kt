@@ -1,8 +1,5 @@
 package com.forge.github
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -23,8 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
@@ -142,6 +137,7 @@ internal fun ActionsTab(repo: GhRepo, branch: String, onLoading: (Boolean) -> Un
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            ForgeLog.w("Could not load the workflows of ${repo.fullName}", e)
         }
     }
 
@@ -344,7 +340,7 @@ private fun DispatchDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                error?.let { ErrorText(it) }
             }
         },
         confirmButton = {
@@ -678,9 +674,7 @@ private fun LogDialog(repo: GhRepo, job: GhJob, onDismiss: () -> Unit) {
                         TextButton(
                             enabled = text != null,
                             onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Job log", text.orEmpty()))
-                                toast("Log copied")
+                                copyText(context, "job log", text.orEmpty())
                             },
                         ) {
                             Text(xs("copy", "Copy"))

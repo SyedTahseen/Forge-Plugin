@@ -173,6 +173,16 @@ internal object GitOps {
         GitIntegration.useMainAsInitialBranch(dir)
         return Git.open(dir).use { git ->
             val keep = selected.map { it.path }.toSet()
+            val repoState = git.repository.repositoryState
+            if (repoState == RepositoryState.MERGING || repoState == RepositoryState.MERGING_RESOLVED) {
+                val st = git.status().call()
+                val left = (st.added + st.changed + st.removed + st.conflicting).filter { it !in keep }
+                if (left.isNotEmpty()) {
+                    throw FriendlyException(
+                        "A merge commit must include every merged file. Also select: ${left.take(4).joinToString(", ")}"
+                    )
+                }
+            }
             for (c in all) {
                 if (c.path !in keep) {
                     runCatching { git.reset().addPath(c.path).call() }
@@ -216,7 +226,13 @@ internal object GitOps {
     }
 
     fun abortMerge(dir: File) {
-        Git.open(dir).use { git -> git.reset().setMode(ResetCommand.ResetType.HARD).call() }
+        Git.open(dir).use { git ->
+            if (git.repository.repositoryState.name.startsWith("REBASING")) {
+                git.rebase().setOperation(RebaseCommand.Operation.ABORT).call()
+            } else {
+                git.reset().setMode(ResetCommand.ResetType.HARD).call()
+            }
+        }
     }
 
     fun push(dir: File, force: Boolean, creds: CredentialsProvider, monitor: ProgressMonitor): OpResult =
@@ -363,10 +379,27 @@ internal object GitOps {
         Git.open(dir).use { git -> git.branchDelete().setBranchNames(name).setForce(true).call() }
     }
 
+    fun <T> withIdentity(dir: File, repo: Repository, block: () -> T): T {
+        val (name, email) = GithubManager.identityFor(dir)
+        val cfg = repo.config
+        val setName = cfg.getString("user", null, "name").isNullOrBlank()
+        val setEmail = cfg.getString("user", null, "email").isNullOrBlank()
+        if (setName) cfg.setString("user", null, "name", name)
+        if (setEmail) cfg.setString("user", null, "email", email)
+        if (setName || setEmail) cfg.save()
+        try {
+            return block()
+        } finally {
+            if (setName) cfg.unset("user", null, "name")
+            if (setEmail) cfg.unset("user", null, "email")
+            if (setName || setEmail) cfg.save()
+        }
+    }
+
     fun merge(dir: File, name: String): OpResult =
         Git.open(dir).use { git ->
             val id = git.repository.resolve(name) ?: throw FriendlyException("Branch \"$name\" was not found.")
-            val r = git.merge().include(id).call()
+            val r = withIdentity(dir, git.repository) { git.merge().include(id).call() }
             when {
                 r.mergeStatus.isSuccessful -> OpResult(true, "Merged $name (${r.mergeStatus})")
                 r.conflicts != null ->
@@ -385,7 +418,7 @@ internal object GitOps {
 
     fun rebase(dir: File, name: String): OpResult =
         Git.open(dir).use { git ->
-            val r = git.rebase().setUpstream(name).call()
+            val r = withIdentity(dir, git.repository) { git.rebase().setUpstream(name).call() }
             if (r.status.isSuccessful) {
                 OpResult(true, "Rebased onto $name")
             } else if (r.status == RebaseResult.Status.UNCOMMITTED_CHANGES) {
@@ -396,7 +429,7 @@ internal object GitOps {
             }
         }
 
-    fun revert(dir: File, hash: String, name: String, email: String): OpResult =
+    fun revert(dir: File, hash: String): OpResult =
         Git.open(dir).use { git ->
             val repo = git.repository
             val id = repo.resolve(hash) ?: throw FriendlyException("That commit was not found.")
@@ -410,28 +443,14 @@ internal object GitOps {
             }
             val head = repo.resolve(Constants.HEAD) ?: throw FriendlyException("There is nothing to revert yet.")
 
-            val cfg = repo.config
-            val setName = cfg.getString("user", null, "name").isNullOrBlank()
-            val setEmail = cfg.getString("user", null, "email").isNullOrBlank()
-            if (setName) cfg.setString("user", null, "name", name)
-            if (setEmail) cfg.setString("user", null, "email", email)
-            if (setName || setEmail) cfg.save()
-            try {
-                val created = git.revert().include(commit).call()
-                if (created != null) {
+            withIdentity(dir, repo) {
+                if (git.revert().include(commit).call() != null) {
                     OpResult(true, "Reverted ${hash.take(7)}")
                 } else {
                     git.reset().setMode(ResetCommand.ResetType.HARD).setRef(head.name).call()
                     runCatching { repo.writeRevertHead(null) }
-                    OpResult(
-                        false,
-                        "Reverting ${hash.take(7)} conflicts with later changes, so it was cancelled. Nothing changed.",
-                    )
+                    OpResult(false, "Reverting ${hash.take(7)} conflicts with later changes, so it was cancelled. Nothing changed.")
                 }
-            } finally {
-                if (setName) cfg.unset("user", null, "name")
-                if (setEmail) cfg.unset("user", null, "email")
-                if (setName || setEmail) cfg.save()
             }
         }
 

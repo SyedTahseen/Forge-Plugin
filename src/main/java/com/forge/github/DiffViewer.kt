@@ -226,7 +226,7 @@ internal fun DiffViewerDialog(
                     problem != null ->
                         ForgeEmptyState(Vectors.Branch, "Could not show this diff", problem, Modifier.fillMaxSize())
                     loaded == null -> Box(Modifier.fillMaxSize())
-                    rows.isEmpty() -> ForgeEmptyState(Vectors.Branch, "No textual changes", null, Modifier.fillMaxSize())
+                    rows.isEmpty() -> ForgeEmptyState(Vectors.Branch, "No textual changes", "This file has no line changes to show.", Modifier.fillMaxSize())
                     else -> DiffBody(rows, pairs, split)
                 }
             }

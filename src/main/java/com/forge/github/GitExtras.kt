@@ -13,10 +13,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,7 +55,7 @@ internal fun TagsTab(repo: GhRepo, dir: File) {
     var releaseOf by remember { mutableStateOf<TagInfo?>(null) }
 
     LaunchedEffect(dir, version) {
-        tags = withContext(Dispatchers.IO) { runCatching { GitOps.tags(dir) }.getOrElse { emptyList() } }
+        tags = withContext(Dispatchers.IO) { runCatching { GitOps.tags(dir) }.onFailure { ForgeLog.w("Could not list tags", it) }.getOrElse { emptyList() } }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -72,7 +70,7 @@ internal fun TagsTab(repo: GhRepo, dir: File) {
         HorizontalDivider()
         val list = tags
         when {
-            list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            list == null -> ForgeLoading()
             list.isEmpty() ->
                 ForgeEmptyState(Vectors.Tag, "No tags", "Tag the current commit, for example v1.0.0, then publish a release from it.", Modifier.fillMaxSize())
             else ->
@@ -226,7 +224,7 @@ internal fun StashTab(dir: File, changes: List<FileChange> = emptyList()) {
     var dropOf by remember { mutableStateOf<StashInfo?>(null) }
 
     LaunchedEffect(dir, version) {
-        stashes = withContext(Dispatchers.IO) { runCatching { GitOps.stashes(dir) }.getOrElse { emptyList() } }
+        stashes = withContext(Dispatchers.IO) { runCatching { GitOps.stashes(dir) }.onFailure { ForgeLog.w("Could not list stashes", it) }.getOrElse { emptyList() } }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -241,7 +239,7 @@ internal fun StashTab(dir: File, changes: List<FileChange> = emptyList()) {
         HorizontalDivider()
         val list = stashes
         when {
-            list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            list == null -> ForgeLoading()
             list.isEmpty() ->
                 ForgeEmptyState(
                     Vectors.Branch,

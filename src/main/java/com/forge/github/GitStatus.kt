@@ -20,6 +20,9 @@ internal object GitStatus {
     private val _repos = MutableStateFlow<Map<String, RepoStatus>>(emptyMap())
     val repos: StateFlow<Map<String, RepoStatus>> = _repos.asStateFlow()
 
+    private val _failed = MutableStateFlow<Set<String>>(emptySet())
+    val failed: StateFlow<Set<String>> = _failed.asStateFlow()
+
     private val _paths = MutableStateFlow<Map<String, ChangeKind>>(emptyMap())
     val paths: StateFlow<Map<String, ChangeKind>> = _paths.asStateFlow()
 
@@ -64,6 +67,7 @@ internal object GitStatus {
                     ensureActive()
                     synchronized(lock) {
                         if (st != null) _repos.value = _repos.value + (key to st) else _repos.value = _repos.value - key
+                        _failed.value = if (st == null) _failed.value + key else _failed.value - key
                         publishPaths()
                         _version.value = _version.value + 1
                     }
@@ -79,6 +83,7 @@ internal object GitStatus {
             diffJobs.clear()
             _repos.value = emptyMap()
             _paths.value = emptyMap()
+            _failed.value = emptySet()
         }
         _lineDiffs.value = emptyMap()
     }

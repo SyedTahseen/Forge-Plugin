@@ -1,6 +1,5 @@
 package com.forge.github
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,22 +14,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.rk.components.XedDropdownMenuItem
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -128,6 +121,7 @@ internal fun ExploreScreen(state: ExploreState, onBack: () -> Unit, onOpen: (GhR
             },
         )
         ErrorBanner()
+        state.error?.takeIf { state.results.isNotEmpty() }?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
 
         OutlinedTextField(
             value = state.query,
@@ -192,26 +186,11 @@ internal fun ExploreScreen(state: ExploreState, onBack: () -> Unit, onOpen: (GhR
         ) {
             when {
                 !state.searched && state.results.isEmpty() ->
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ForgeEmptyState(
+                        Vectors.GitHub,
+                        "Find public repositories",
+                        "Search by name or topic, or paste owner/repo or a GitHub link.",
                     ) {
-                        Icon(
-                            Vectors.GitHub,
-                            contentDescription = null,
-                            modifier = Modifier.size(40.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        )
-                        Spacer(Modifier.size(12.dp))
-                        Text("Find public repositories", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                        Spacer(Modifier.size(4.dp))
-                        Text(
-                            "Search by name or topic, or paste owner/repo or a GitHub link.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
                         Spacer(Modifier.size(16.dp))
                         var recents by remember { mutableStateOf(ForgePrefs.recentSearches()) }
                         if (recents.isNotEmpty()) {
@@ -250,6 +229,10 @@ internal fun ExploreScreen(state: ExploreState, onBack: () -> Unit, onOpen: (GhR
                             )
                         }
                     }
+
+                state.results.isEmpty() && !state.loading && state.error != null ->
+                    ForgeEmptyState(Vectors.Search, "Search failed", state.error)
+
                 state.results.isEmpty() && !state.loading ->
                     ForgeEmptyState(Vectors.Search, "No repositories found", "Nothing matches \"${state.query.trim()}\".")
                 else ->

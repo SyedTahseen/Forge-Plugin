@@ -70,9 +70,13 @@ internal fun IssuesTab(repo: GhRepo, onLoading: (Boolean) -> Unit = {}) {
         loading = true
         error = null
         try {
-            val first = GithubTools.issues(repo, state, 1)
+            var number = 1
+            var first = GithubTools.issues(repo, state, number)
+            while (first.issues.isEmpty() && first.rawCount >= PAGE_SIZE && number < 10) {
+                first = GithubTools.issues(repo, state, ++number)
+            }
             issues = first.issues
-            page = 1
+            page = number
             more = first.rawCount >= PAGE_SIZE
         } catch (e: CancellationException) {
             throw e
@@ -95,8 +99,8 @@ internal fun IssuesTab(repo: GhRepo, onLoading: (Boolean) -> Unit = {}) {
         ForgePullRefresh(refreshing = loading, onRefresh = { reload++ }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 loading && issues.isEmpty() -> Box(Modifier.fillMaxSize())
-                issues.isEmpty() && error == null ->
-                    ForgeEmptyState(Vectors.GitHub, "No ${if (state == "all") "" else "$state "}issues", null, Modifier.fillMaxSize())
+                issues.isEmpty() && error == null && !more ->
+                    ForgeEmptyState(Vectors.GitHub, "No ${if (state == "all") "" else "$state "}issues", "Issues for this repository appear here.", Modifier.fillMaxSize())
                 else ->
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(issues, key = { it.number }) { i ->
@@ -288,7 +292,7 @@ private fun NewIssueDialog(repo: GhRepo, onDismiss: () -> Unit, onCreated: (GhIs
                     minLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                error?.let { ErrorText(it) }
             }
         },
         confirmButton = {

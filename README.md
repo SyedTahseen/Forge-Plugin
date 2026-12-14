@@ -38,6 +38,6 @@ Use GitHub inside Xed-Editor. Sign in, browse your repositories, download them, 
 ## Matching Xed
 
 Forge reuses Xed's own look where Xed exposes it: Xed's icons (GitHub, branch, commit, push, pull, fetch, close, ...),
-Xed's translated strings (Cancel, Push, Pull, Changes, History, ...), its input dialog, empty-state screen, cards, tabs
+Xed's translated strings (Cancel, Push, Pull, Changes, History, ...), its input dialog, cards, tabs
 and file icons. Everything is looked up by name with a built-in fallback, so a Xed update that renames or removes a
 resource can't crash the plugin.

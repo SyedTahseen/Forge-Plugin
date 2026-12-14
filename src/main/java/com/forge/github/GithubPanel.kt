@@ -1,8 +1,5 @@
 package com.forge.github
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,9 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
@@ -73,9 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -213,8 +206,7 @@ private fun SignInScreen(adding: Boolean) {
             }
             Button(
                 onClick = {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("GitHub code", code.userCode))
+                    copyText(context, "code", code.userCode)
                     uriHandler.openUri(code.verificationUri)
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -302,7 +294,9 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit, onNo
     val cloned by GithubManager.cloned.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableIntStateOf(0) }
-    var starred by remember { mutableStateOf<List<GhRepo>?>(null) }
+    var starred by remember(user?.login) { mutableStateOf<List<GhRepo>?>(null) }
+    var starredFailed by remember(user?.login) { mutableStateOf(false) }
+    val reposFailed by GithubManager.reposFailed.collectAsStateWithLifecycle()
     var starredLoading by remember { mutableStateOf(false) }
     var starredReload by remember { mutableIntStateOf(0) }
     val recent by ForgePrefs.recentRepos.collectAsStateWithLifecycle()
@@ -326,18 +320,19 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit, onNo
     LaunchedEffect(filter, user?.login, starredReload) {
         if (filter == 1 && starred == null) {
             starredLoading = true
+            starredFailed = false
             try {
                 starred = GithubTools.starred()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 starred = emptyList()
+                starredFailed = true
                 GithubManager.fail(e)
             }
             starredLoading = false
         }
     }
-    LaunchedEffect(user?.login) { starred = null }
 
     val source =
         when (filter) {
@@ -488,8 +483,8 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit, onNo
         }
         Text(
             buildString {
-                append("${repos.size} repositories")
-                val privateCount = repos.count { it.isPrivate }
+                append("${source.size} ${if (source.size == 1) "repository" else "repositories"}")
+                val privateCount = source.count { it.isPrivate }
                 if (privateCount > 0) append(" · $privateCount private")
             },
             style = MaterialTheme.typography.bodySmall,
@@ -510,7 +505,10 @@ private fun RepoListScreen(onOpen: (GhRepo) -> Unit, onExplore: () -> Unit, onNo
             },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
-            if (filtered.isEmpty() && !loading) {
+            val loadFailed = (filter == 0 && reposFailed) || (filter == 1 && starredFailed)
+            if (filtered.isEmpty() && loadFailed && !loading) {
+                ForgeEmptyState(Vectors.Branch, "Couldn't load repositories", "Pull down to try again.")
+            } else if (filtered.isEmpty() && !loading) {
                 ForgeEmptyState(
                     Vectors.Branch,
                     if (query.isBlank()) (if (filter == 1) "No starred repositories" else if (filter == 2) "No recent repositories" else "No repositories") else "No matches",
@@ -853,6 +851,7 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
     var entries by remember { mutableStateOf<List<GhEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var listError by remember { mutableStateOf<String?>(null) }
+    var emptyRepo by remember(repo) { mutableStateOf(false) }
     var branchMenu by remember { mutableStateOf(false) }
     var pendingFile by remember { mutableStateOf<GhEntry?>(null) }
     var showPush by remember { mutableStateOf(false) }
@@ -893,7 +892,8 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
                 GithubManager.readFile(repo, e.path, branch)?.take(400_000)?.let { withContext(Dispatchers.Default) { parseReadme(it, repo, branch, e.path) } }
             } catch (c: CancellationException) {
                 throw c
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                ForgeLog.w("Could not load the README of ${repo.fullName}", error)
                 null
             }
     }
@@ -906,11 +906,13 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
         listError = null
         try {
             entries = GithubManager.contents(repo, path, branch)
+            emptyRepo = false
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             entries = emptyList()
-            listError = e.message
+            emptyRepo = e is GithubApiException && e.code == 404 && e.message.orEmpty().contains("repository is empty", ignoreCase = true)
+            listError = if (emptyRepo) null else GithubTools.describe(e)
         }
         loading = false
     }
@@ -1010,65 +1012,69 @@ internal fun RepoScreen(repo: GhRepo, onBack: () -> Unit) {
             listError?.let { InfoBlock(text = it, warning = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
 
             ForgePullRefresh(refreshing = loading, onRefresh = { filesReload++ }, modifier = Modifier.weight(1f).fillMaxWidth()) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val measurer = rememberTextMeasurer()
-                val density = LocalDensity.current
-                val nameStyle = MaterialTheme.typography.bodyMedium
-                val pathStyle = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
-                val nameArea = getDrawerWidth() - 61.dp
-                val rowsWidth =
-                    remember(entries, path, nameArea) {
-                        val longest = entries.maxByOrNull { it.name.length }?.name.orEmpty()
-                        val textPx = measurer.measure(longest, nameStyle, softWrap = false, maxLines = 1).size.width
-                        val pathPx =
-                            if (path.isEmpty()) 0
-                            else measurer.measure(path, pathStyle, softWrap = false, maxLines = 1).size.width
-                        maxOf(
-                            48.dp + maxOf(nameArea, with(density) { textPx.toDp() }),
-                            with(density) { pathPx.toDp() } + 32.dp,
-                        )
-                    }
-                Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-                    LazyColumn(Modifier.fillMaxHeight()) {
-                        if (path.isNotEmpty()) {
-                            item(key = "path") {
-                                Text(
-                                    path,
-                                    style = pathStyle,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.width(rowsWidth).padding(horizontal = 16.dp, vertical = 8.dp),
-                                )
-                            }
-                            item {
-                                EntryRow(name = "..", isDir = true, modifier = Modifier.width(rowsWidth)) {
-                                    path = path.substringBeforeLast('/', "")
-                                }
-                            }
+            if (emptyRepo) {
+                ForgeEmptyState(Vectors.Folder, "This repository is empty", "Push a first commit and its files appear here.")
+            } else {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val measurer = rememberTextMeasurer()
+                    val density = LocalDensity.current
+                    val nameStyle = MaterialTheme.typography.bodyMedium
+                    val pathStyle = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                    val nameArea = getDrawerWidth() - 61.dp
+                    val rowsWidth =
+                        remember(entries, path, nameArea) {
+                            val longest = entries.maxByOrNull { it.name.length }?.name.orEmpty()
+                            val textPx = measurer.measure(longest, nameStyle, softWrap = false, maxLines = 1).size.width
+                            val pathPx =
+                                if (path.isEmpty()) 0
+                                else measurer.measure(path, pathStyle, softWrap = false, maxLines = 1).size.width
+                            maxOf(
+                                48.dp + maxOf(nameArea, with(density) { textPx.toDp() }),
+                                with(density) { pathPx.toDp() } + 32.dp,
+                            )
                         }
-                        items(entries, key = { it.path }) { entry ->
-                            EntryRow(name = entry.name, isDir = entry.isDir, modifier = Modifier.width(rowsWidth)) {
-                                when {
-                                    entry.isDir -> path = entry.path
-                                    isCloned -> GithubManager.openLocal(repo, entry.path)
-                                    else -> pendingFile = entry
-                                }
-                            }
-                        }
-                        val md = readmeBlocks
-                        if (readmeEntry != null && md != null) {
-                            item(key = "readme") {
-                                Column(Modifier.width(rowsWidth).padding(top = 8.dp)) {
-                                    HorizontalDivider()
+                    Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+                        LazyColumn(Modifier.fillMaxHeight()) {
+                            if (path.isNotEmpty()) {
+                                item(key = "path") {
                                     Text(
-                                        readmeEntry.name,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        path,
+                                        style = pathStyle,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.width(rowsWidth).padding(horizontal = 16.dp, vertical = 8.dp),
                                     )
-                                    HorizontalDivider()
-                                    SelectionContainer {
-                                        ReadmeContent(md, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp))
+                                }
+                                item {
+                                    EntryRow(name = "..", isDir = true, modifier = Modifier.width(rowsWidth)) {
+                                        path = path.substringBeforeLast('/', "")
+                                    }
+                                }
+                            }
+                            items(entries, key = { it.path }) { entry ->
+                                EntryRow(name = entry.name, isDir = entry.isDir, modifier = Modifier.width(rowsWidth)) {
+                                    when {
+                                        entry.isDir -> path = entry.path
+                                        isCloned -> GithubManager.openLocal(repo, entry.path)
+                                        else -> pendingFile = entry
+                                    }
+                                }
+                            }
+                            val md = readmeBlocks
+                            if (readmeEntry != null && md != null) {
+                                item(key = "readme") {
+                                    Column(Modifier.width(rowsWidth).padding(top = 8.dp)) {
+                                        HorizontalDivider()
+                                        Text(
+                                            readmeEntry.name,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        )
+                                        HorizontalDivider()
+                                        SelectionContainer {
+                                            ReadmeContent(md, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp))
+                                        }
                                     }
                                 }
                             }

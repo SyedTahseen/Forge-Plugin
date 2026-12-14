@@ -1,8 +1,5 @@
 package com.forge.github
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -25,13 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,8 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.rk.activities.main.MainActivity
-import com.rk.activities.main.ui.drawerStateRef
 import com.rk.components.SingleInputDialog
 import com.rk.components.XedDropdownMenuItem
 import com.rk.components.XedTab
@@ -85,7 +77,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -371,10 +362,20 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
         }
 
         if (changes.isEmpty()) {
+            val failed by GitStatus.failed.collectAsStateWithLifecycle()
+            val unreadable = status == null && dir.absolutePath in failed
             ForgeEmptyState(
-                Vectors.Check,
-                "Working tree clean",
-                if (status == null) "Reading status…" else "Nothing to commit",
+                if (status == null) Vectors.Branch else Vectors.Check,
+                when {
+                    unreadable -> "Couldn't read Git status"
+                    status == null -> "Reading status…"
+                    else -> "Working tree clean"
+                },
+                when {
+                    unreadable -> "Pull down to try again."
+                    status == null -> "Checking your files for changes."
+                    else -> "Nothing to commit"
+                },
                 Modifier.weight(1f),
             )
         } else {
@@ -505,7 +506,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
 
     discardOf?.let { c ->
         val what = if (c.kind == ChangeKind.UNTRACKED || c.kind == ChangeKind.ADDED) "deletes ${c.path}" else "restores ${c.path} to the last commit"
-        ConfirmDialog2(
+        DestructiveDialog(
             title = "Discard changes?",
             text = "This $what. It can't be undone.",
             confirm = "Discard",
@@ -515,7 +516,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
     }
 
     if (confirmForce) {
-        ConfirmDialog2(
+        DestructiveDialog(
             title = "Force push?",
             text = "This replaces the branch on GitHub with your local history. Commits that only exist on GitHub are lost.",
             confirm = "Force push",
@@ -529,7 +530,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
     viewDiff?.let { target -> FileDiffDialog(dir, target, onOpenedAsText = onClose) { viewDiff = null } }
 
     if (confirmAbort) {
-        ConfirmDialog2(
+        DestructiveDialog(
             title = "Abort ${status?.state ?: "operation"}?",
             text = "Your working tree is reset to the last commit. Uncommitted changes are lost.",
             confirm = "Abort",
@@ -540,7 +541,7 @@ private fun ChangesTab(dir: File, status: RepoStatus?, onClose: () -> Unit) {
 }
 
 @Composable
-private fun ConfirmDialog2(title: String, text: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun DestructiveDialog(title: String, text: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     ConfirmDialog(
         title = title,
         message = text,
@@ -603,7 +604,7 @@ private fun BranchesTab(dir: File, status: RepoStatus?) {
     val busy by GithubManager.busy.collectAsStateWithLifecycle()
     var branches by remember { mutableStateOf<List<BranchInfo>?>(null) }
     LaunchedEffect(dir, version) {
-        branches = withContext(Dispatchers.IO) { runCatching { GitOps.branches(dir) }.getOrElse { emptyList() } }
+        branches = withContext(Dispatchers.IO) { runCatching { GitOps.branches(dir) }.onFailure { ForgeLog.w("Could not list branches", it) }.getOrElse { emptyList() } }
     }
 
     var showNew by remember { mutableStateOf(false) }
@@ -630,7 +631,9 @@ private fun BranchesTab(dir: File, status: RepoStatus?) {
         }
         HorizontalDivider()
         if (list == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            ForgeLoading()
+        } else if (list.isEmpty()) {
+            ForgeEmptyState(Vectors.Branch, "No branches", "Make your first commit to create one.", Modifier.weight(1f))
         } else {
             LazyColumn(Modifier.weight(1f)) {
                 items(list, key = { it.name }) { b ->
@@ -775,7 +778,7 @@ private fun BranchesTab(dir: File, status: RepoStatus?) {
     }
 
     deleteOf?.let { name ->
-        ConfirmDialog2(
+        DestructiveDialog(
             title = "Delete branch?",
             text = "Deletes the local branch \"$name\", even if it was never merged. The branch on GitHub is not touched.",
             confirm = "Delete",
@@ -796,12 +799,12 @@ private fun HistoryTab(dir: File, onClose: () -> Unit) {
     var commits by remember { mutableStateOf<List<CommitInfo>?>(null) }
     var selected by remember { mutableStateOf<CommitInfo?>(null) }
     LaunchedEffect(dir, version) {
-        commits = withContext(Dispatchers.IO) { runCatching { GitOps.log(dir) }.getOrElse { emptyList() } }
+        commits = withContext(Dispatchers.IO) { runCatching { GitOps.log(dir) }.onFailure { ForgeLog.w("Could not read the history", it) }.getOrElse { emptyList() } }
     }
 
     val list = commits
     when {
-        list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        list == null -> ForgeLoading()
         list.isEmpty() -> ForgeEmptyState(Vectors.Branch, "No commits", "Commit your first change from the Changes tab.")
         else -> {
             val xedCommits = remember(list) { list.map { GitCommit(it.hash, it.author, it.date, it.message, it.parents, it.lane) } }
@@ -844,9 +847,7 @@ private fun CommitDialog(dir: File, commit: CommitInfo, onClose: () -> Unit, onD
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier =
                         Modifier.clickable {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Commit hash", commit.hash))
-                            toast("Hash copied")
+                            copyText(context, "commit hash", commit.hash)
                         },
                 )
                 if (commit.refs.isNotEmpty()) {
@@ -913,8 +914,7 @@ private fun CommitDialog(dir: File, commit: CommitInfo, onClose: () -> Unit, onD
                 showRevert = false
                 onDismiss()
                 taskResult(dir, "Reverting…") {
-                    val (name, email) = GithubManager.identityFor(dir)
-                    GitOps.revert(dir, commit.hash, name, email)
+                    GitOps.revert(dir, commit.hash)
                 }
             },
         )
