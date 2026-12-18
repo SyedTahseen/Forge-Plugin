@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -41,12 +42,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rk.activities.main.MainActivity
 import com.rk.drawer.DrawerTab
 import com.rk.file.FileObject
+import com.rk.file.FileWrapper
+import com.rk.file.onIo
 import com.rk.filetree.FileTreeTab
 import com.rk.icons.Icon
 import com.rk.theme.greenStatus
 import com.rk.utils.toast
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 class GitRepoTab(val root: FileObject) : DrawerTab() {
@@ -58,8 +60,10 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
 
     private fun tree(): FileTreeTab = tree ?: FileTreeTab(root).also { tree = it }
 
-    private fun findRepo(): GhRepo? {
-        val absPath = root.getAbsolutePath()
+    private fun quickPath(): String? = (root as? FileWrapper)?.file?.absolutePath
+
+    private fun findRepo(absPath: String?): GhRepo? {
+        if (absPath == null) return null
         return GithubManager.repos.value.firstOrNull { GithubManager.localDir(it).absolutePath == absPath }
             ?: GithubManager.repoForDir(absPath)
     }
@@ -67,7 +71,10 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
     @Composable
     override fun Content() {
         val repos by GithubManager.repos.collectAsStateWithLifecycle()
-        val repo = remember(repos) { findRepo() }
+        val rootPath by produceState(quickPath(), root) {
+            value = value ?: runCatching { root.getAbsolutePath() }.getOrNull()
+        }
+        val repo = remember(repos, rootPath) { findRepo(rootPath) }
         val busy by GithubManager.busy.collectAsStateWithLifecycle()
         val statuses by GitStatus.repos.collectAsStateWithLifecycle()
         var panelTab by remember { mutableStateOf<Int?>(null) }
@@ -226,12 +233,13 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
         if (tabToShow != null && repo != null) GitPanelDialog(repo, tabToShow) { panelTab = null }
     }
 
-    override fun getName(): String = root.getName()
+    override suspend fun getName(): String = root.getName()
 
-    override fun getIcon(): Icon = Icon.VectorIcon(Vectors.GitFolder)
+    override suspend fun getIcon(): Icon = Icon.VectorIcon(Vectors.GitFolder)
 
-    override fun isSupported(): Boolean {
-        if (runBlocking { !root.exists() } || !root.isDirectory()) {
+    override suspend fun isSupported(): Boolean {
+        val isDir = runCatching { root.onIo { exists() && isDirectory() } }.getOrDefault(false)
+        if (!isDir) {
             MainActivity.instance?.drawerViewModel?.removeDrawerTab(this, true)
             return false
         }

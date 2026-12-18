@@ -34,14 +34,14 @@ internal object GitTabRestore {
         job = null
     }
 
-    private fun upgrade() {
+    private suspend fun upgrade() {
         val vm = MainActivity.instance?.drawerViewModel ?: return
         val dirs = GithubManager.cloneDirs().map { it.absolutePath }.toSet()
         if (dirs.isEmpty()) return
         var changed = false
         val upgraded =
             vm.drawerTabs.value.map { tab ->
-                if (tab is FileTreeTab && tab.root.getAbsolutePath() in dirs) {
+                if (tab is FileTreeTab && runCatching { tab.root.getAbsolutePath() }.getOrNull() in dirs) {
                     changed = true
                     GitRepoTab(tab.root).also { it.adopt(tab) }
                 } else {
