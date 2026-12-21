@@ -37,7 +37,7 @@ class GithubTab : ServiceTab() {
         GithubPanel()
     }
 
-    override suspend fun getName(): String = "Forge"
+    override fun getName(): String = "Forge"
 
-    override suspend fun getIcon(): Icon = Icon.VectorIcon(Vectors.GitHub)
+    override fun getIcon(): Icon = Icon.VectorIcon(Vectors.GitHub)
 }

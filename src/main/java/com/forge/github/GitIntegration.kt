@@ -17,7 +17,7 @@ import com.rk.feature.FeatureRegistry
 import com.rk.file.FileDecoration
 import com.rk.file.FileDecorationProvider
 import com.rk.file.FileDecorationRegistry
-import com.rk.file.FileSnapshot
+import com.rk.file.FileObject
 import com.rk.file.FileWrapper
 import com.rk.file.FilePropertiesProvider
 import com.rk.file.FilePropertiesRegistry
@@ -153,10 +153,10 @@ internal fun ChangeKind.color(): Color =
 
 private object ForgeFileDecorations : FileDecorationProvider {
     @Composable
-    override fun provideDecoration(file: FileSnapshot): FileDecoration? {
+    override fun provideDecoration(file: FileObject): FileDecoration? {
         if (GitIntegration.xedGitActive()) return null
         val paths by GitStatus.paths.collectAsStateWithLifecycle()
-        val path = file.path
+        val path = file.getAbsolutePath()
         if (path.isEmpty()) return null
         val kind = paths[path]
         if (kind != null) return FileDecoration(color = kind.color())
@@ -168,10 +168,10 @@ private object ForgeFileDecorations : FileDecorationProvider {
 
 private object ForgeFileProperties : FilePropertiesProvider {
     @Composable
-    override fun provideProperties(file: FileSnapshot): List<FileProperty> {
+    override fun provideProperties(file: FileObject): List<FileProperty> {
         if (GitIntegration.xedGitActive()) return emptyList()
         val paths by GitStatus.paths.collectAsStateWithLifecycle()
-        val kind = paths[file.path] ?: return emptyList()
+        val kind = paths[file.getAbsolutePath()] ?: return emptyList()
         return listOf(
             FileProperty(
                 label = "Git status",

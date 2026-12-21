@@ -2,7 +2,7 @@
   "id": "com.forge.github",
   "name": "Forge",
   "mainClass": "com.forge.github.GithubExtension",
-  "version": "1.11.3",
+  "version": "1.11.4",
   "minAppVersion": 115,
   "description": "Sign in to GitHub, browse and search repositories, read releases and workflow runs, download files, clone, pull and push — all via JGit, no dependency on Xed's built-in Git panel.",
   "author": {

@@ -43,7 +43,6 @@ import com.rk.activities.main.MainActivity
 import com.rk.drawer.DrawerTab
 import com.rk.file.FileObject
 import com.rk.file.FileWrapper
-import com.rk.file.onIo
 import com.rk.filetree.FileTreeTab
 import com.rk.icons.Icon
 import com.rk.theme.greenStatus
@@ -233,12 +232,12 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
         if (tabToShow != null && repo != null) GitPanelDialog(repo, tabToShow) { panelTab = null }
     }
 
-    override suspend fun getName(): String = root.getName()
+    override fun getName(): String = root.getName()
 
-    override suspend fun getIcon(): Icon = Icon.VectorIcon(Vectors.GitFolder)
+    override fun getIcon(): Icon = Icon.VectorIcon(Vectors.GitFolder)
 
-    override suspend fun isSupported(): Boolean {
-        val isDir = runCatching { root.onIo { exists() && isDirectory() } }.getOrDefault(false)
+    override fun isSupported(): Boolean {
+        val isDir = runCatching { root.isDirectory() }.getOrDefault(false)
         if (!isDir) {
             MainActivity.instance?.drawerViewModel?.removeDrawerTab(this, true)
             return false
