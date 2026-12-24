@@ -716,7 +716,8 @@ object GithubManager {
         } else if (plainTab != null) {
             activity.drawerViewModel.selectDrawerTab(plainTab)
         } else {
-            activity.drawerViewModel.addDrawerTab(GitRepoTab(fileWrapper), save = true)
+            val snapshot = withContext(Dispatchers.IO) { fileWrapper.snapshot() }
+            activity.drawerViewModel.addDrawerTab(GitRepoTab(FileTreeTab(fileWrapper, snapshot)), save = true)
         }
 
         if (relativeFile != null) {

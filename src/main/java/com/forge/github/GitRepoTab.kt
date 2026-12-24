@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rk.activities.main.MainActivity
 import com.rk.drawer.DrawerTab
+import com.rk.drawer.DrawerTabState
+import com.rk.file.FileSnapshot
 import com.rk.file.FileObject
 import com.rk.file.FileWrapper
 import com.rk.filetree.FileTreeTab
@@ -48,16 +50,19 @@ import com.rk.icons.Icon
 import com.rk.theme.greenStatus
 import com.rk.utils.toast
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class GitRepoTab(val root: FileObject) : DrawerTab() {
-    @Transient private var tree: FileTreeTab? = null
+class GitRepoTab(private val tree: FileTreeTab) : DrawerTab() {
+    override val root: FileObject
+        get() = tree.root
 
-    internal fun adopt(existing: FileTreeTab) {
-        tree = existing
-    }
-
-    private fun tree(): FileTreeTab = tree ?: FileTreeTab(root).also { tree = it }
+    override var rootSnapshot: FileSnapshot?
+        get() = tree.rootSnapshot
+        set(value) {
+            tree.rootSnapshot = value
+        }
 
     private fun quickPath(): String? = (root as? FileWrapper)?.file?.absolutePath
 
@@ -90,7 +95,7 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
         }
 
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { tree().Content() }
+            Box(Modifier.weight(1f).fillMaxWidth()) { tree.Content() }
 
             if (repo != null) {
                 Box(Modifier.fillMaxWidth().height(4.dp)) {
@@ -232,23 +237,21 @@ class GitRepoTab(val root: FileObject) : DrawerTab() {
         if (tabToShow != null && repo != null) GitPanelDialog(repo, tabToShow) { panelTab = null }
     }
 
-    override fun getName(): String = root.getName()
+    override fun getName(): String = tree.getName()
 
     override fun getIcon(): Icon = Icon.VectorIcon(Vectors.GitFolder)
 
+    override fun getState(): DrawerTabState = tree.getState()
+
     override fun isSupported(): Boolean {
-        val isDir = runCatching { root.isDirectory() }.getOrDefault(false)
-        if (!isDir) {
-            MainActivity.instance?.drawerViewModel?.removeDrawerTab(this, true)
-            return false
+        MainScope().launch {
+            val usable = withContext(Dispatchers.IO) { root.isDirectory() && root.exists() }
+            if (!usable) MainActivity.instance?.drawerViewModel?.removeDrawerTab(this@GitRepoTab, true)
         }
         return true
     }
 
-    override fun onRemoved() = tree().onRemoved()
-
-    @Suppress("unused")
-    private fun writeReplace(): Any = FileTreeTab(root)
+    override fun onRemoved() = tree.onRemoved()
 
     override fun equals(other: Any?): Boolean = other is GitRepoTab && other.root == root
 

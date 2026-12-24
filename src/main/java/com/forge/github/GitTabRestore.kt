@@ -1,7 +1,6 @@
 package com.forge.github
 
 import com.rk.activities.main.MainActivity
-import com.rk.drawer.DrawerPersistence
 import com.rk.filetree.FileTreeTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +19,7 @@ internal object GitTabRestore {
         job =
             scope.launch {
                 var waited = 0L
-                while ((!DrawerPersistence.stateRestored || MainActivity.instance == null) && waited < 60_000) {
+                while (!drawerRestored() && waited < 60_000) {
                     delay(250)
                     waited += 250
                 }
@@ -34,7 +33,10 @@ internal object GitTabRestore {
         job = null
     }
 
-    private suspend fun upgrade() {
+    private fun drawerRestored(): Boolean =
+        runCatching { MainActivity.instance?.drawerViewModel?.stateRestored == true }.getOrDefault(false)
+
+    private fun upgrade() {
         val vm = MainActivity.instance?.drawerViewModel ?: return
         val dirs = GithubManager.cloneDirs().map { it.absolutePath }.toSet()
         if (dirs.isEmpty()) return
@@ -43,7 +45,7 @@ internal object GitTabRestore {
             vm.drawerTabs.value.map { tab ->
                 if (tab is FileTreeTab && runCatching { tab.root.getAbsolutePath() }.getOrNull() in dirs) {
                     changed = true
-                    GitRepoTab(tab.root).also { it.adopt(tab) }
+                    GitRepoTab(tab)
                 } else {
                     tab
                 }
